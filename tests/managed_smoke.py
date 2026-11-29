@@ -68,7 +68,7 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.15.4'
+                    assert initialization['serverInfo']['version'] == '0.15.5'
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}
@@ -125,6 +125,10 @@ def main():
                         time.sleep(.25)
                     assert run_action('inspect',a)['agents']['active'][0]['id']==token
                     run_action('release_agent',a,agent_lease_id=token)
+                    inspected=run_action('inspect',a,agent_lease_id=token)
+                    assert inspected['agent_lease']['state']=='RELEASED'
+                    assert inspected['service_identity']['version']==initialization['serverInfo']['version']
+                    assert 'claim_agent' in inspected['service_identity']['runtime_jobs_actions']
                     first = finish(a,'complete')
                     assert first['state']=='COMPLETED' and not first['receipt']['monitor']['released_here']
                     second = finish(b,'pause')

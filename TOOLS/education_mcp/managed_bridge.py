@@ -70,16 +70,24 @@ def status(service, job_id):
 
 
 def call(service, action='list', job_id=None, reason=None, task_run_id=None, outcome=None,
-         agent_lease_id=None, work_key=None):
+         agent_lease_id=None, work_key=None, expected_capture_id=None):
+    if expected_capture_id is not None and action not in ("claim_agent", "heartbeat_agent"):
+        raise ValueError("expected_capture_id requires claim_agent or heartbeat_agent")
     if action == 'capacity':
         return manager(service)._call('capacity')
     if action in ('claim_agent', 'heartbeat_agent', 'release_agent'):
         client = bootstrap(service)['existing_client'](service.mcp_root)
+        fields = {"expected_capture_id": expected_capture_id} if expected_capture_id is not None else {}
         return client.task_run(action, service.workspace, task_run_id, agent_lease_id=agent_lease_id,
-                               work_key=work_key, reason=reason)
+                               work_key=work_key, reason=reason, **fields)
     if action in ('begin','resume','inspect','end'):
         client=manager(service) if action in ('begin','resume') else bootstrap(service)['existing_client'](service.mcp_root)
-        return client.task_run(action,service.workspace,task_run_id,**({'outcome':outcome} if action=='end' else {}))
+        fields = {}
+        if action == "inspect" and agent_lease_id is not None:
+            fields["agent_lease_id"] = agent_lease_id
+        if action == "end":
+            fields["outcome"] = outcome
+        return client.task_run(action, service.workspace, task_run_id, **fields)
     client = bootstrap(service)['existing_client'](service.mcp_root)
     if action == 'list':
         return client.list(limit=20, workspace=service.workspace)

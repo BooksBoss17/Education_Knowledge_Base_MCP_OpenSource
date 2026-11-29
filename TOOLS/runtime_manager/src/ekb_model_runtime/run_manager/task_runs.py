@@ -64,17 +64,26 @@ class TaskRuns:
             raise RunManagerError("UNKNOWN_TASK_RUN")
         return dict(row)
 
-    def status(self,task,workspace):
+    def status(self,task,workspace,agent_lease_id=None):
         row=self.record(task,workspace)
         budget = (agent_leases.capacity(self.manager) if row["state"] == "OPEN" else
                   {"suggested_agent_limit": 0, "reasons": ["TASK_RUN_NOT_OPEN"]})
         with self.store.connect() as db:
             agent_leases.reap(db, time.time())
             agents = agent_leases.summary(db, task, workspace, budget)
+            details = {}
+            if agent_lease_id is not None:
+                token = agent_leases.validate_token(agent_lease_id)
+                lease = db.execute(
+                    "SELECT id,work_key,state,expires,updated,reason FROM agent_leases WHERE id=? AND task=?",
+                    (token, task)
+                ).fetchone()
+                details["agent_lease"] = dict(lease) if lease is not None else None
             jobs=db.execute("SELECT j.job_id,j.state FROM jobs j JOIN task_jobs l ON l.job=j.job_id WHERE l.task=? ORDER BY j.created",(task,)).fetchall()
             calls=db.execute("SELECT count(*) FROM task_calls WHERE task=?",(task,)).fetchone()[0]
         return dict(task_run_id=task,state=row["state"],outcome=row["outcome"],capture_id=row["capture"],
-                    jobs=[dict(j) for j in jobs],inflight_calls=calls,agents=agents,receipt=json.loads(row["receipt"]) if row["receipt"] else None)
+                    jobs=[dict(j) for j in jobs],inflight_calls=calls,agents=agents,receipt=json.loads(row["receipt"]) if row["receipt"] else None,
+                    **details)
 
     def begin(self,task,workspace,resume):
         self.store.workspace(workspace)
@@ -106,9 +115,14 @@ class TaskRuns:
             return self.begin(task,workspace,action=="resume")
         row=self.record(task,workspace)
         if action in ("claim_agent", "heartbeat_agent", "release_agent"):
+            expected = args.get("expected_capture_id")
+            if expected is not None and expected != row["capture"]:
+                if action == "claim_agent":
+                    return {"granted": False, "reason": "TASK_CAPTURE_MISMATCH"}
+                raise RunManagerError("TASK_CAPTURE_MISMATCH")
             return agent_leases.operation(self.manager, row, action, args)
         if action=="inspect":
-            return self.status(task,workspace)
+            return self.status(task,workspace,args.get("agent_lease_id"))
         if action in ("enter","leave"):
             call=args["call_id"]
             identity=args["identity"]

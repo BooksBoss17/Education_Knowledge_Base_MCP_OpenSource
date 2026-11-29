@@ -23,7 +23,7 @@ import uuid
 import zipfile
 from urllib.parse import unquote
 
-VERSION = "0.15.4"
+VERSION = "0.15.5"
 RASTER_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff'})
 IMAGE_REVIEW = runpy.run_path(str(Path(__file__).with_name("image_review.py")))
 WORKSPACE_MANAGER = runpy.run_path(str(Path(__file__).with_name("workspace_manager.py")))["WorkspaceManager"]
@@ -157,6 +157,8 @@ TOOLS = [
 
 # Optional on business calls so old clients can continue submitting single jobs.
 for _tool in TOOLS:
+    if _tool["name"] == "runtime_jobs":
+        _tool["inputSchema"]["properties"]["expected_capture_id"] = JOB
     if _tool["name"] != "runtime_monitor":
         _tool["inputSchema"]["properties"]["task_run_id"] = JOB
         _tool["inputSchema"]["properties"]["agent_lease_id"] = JOB
@@ -214,6 +216,14 @@ class Service:
         self.closing = threading.Event()
         self.processes = {}
         self.runtime_identity = None
+        jobs_schema = next(tool["inputSchema"] for tool in TOOLS if tool["name"] == "runtime_jobs")
+        encoded = json.dumps(jobs_schema, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        self.service_identity = {
+            "version": VERSION,
+            "instance_id": uuid.uuid4().hex,
+            "runtime_jobs_schema_sha256": hashlib.sha256(encoded).hexdigest(),
+            "runtime_jobs_actions": list(jobs_schema["properties"]["action"]["enum"]),
+        }
         self.vision = VISION_GATE()
         self._task_run=ContextVar("task_run",default=None)
 
@@ -619,7 +629,10 @@ class Service:
             return STUDIO.call(self,name,args)
         if name == 'runtime_jobs':
             bridge = runpy.run_path(str(Path(__file__).with_name('managed_bridge.py')))
-            return text_result(bridge['call'](self, **args))
+            result = bridge['call'](self, **args)
+            if args.get("action") == "inspect":
+                result = {**result, "service_identity": self.service_identity}
+            return text_result(result)
         if name == "speech_transcribe":
             return text_result(SPEECH.call(self, **args))
         if name == "bilibili_search":

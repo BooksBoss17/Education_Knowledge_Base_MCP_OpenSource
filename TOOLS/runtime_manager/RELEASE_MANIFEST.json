@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.15.4",
+  "release_id": "mcp-v0.15.5",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "bootstrap.py": "46a2094705405545ef35fcaa1cda05126958c8ccaeb4e2ca22e69c262d4786e1",
@@ -30,7 +30,7 @@
     "src/ekb_model_runtime/run_manager/README.md": "7ca5c208f2d11a271669bc193673ff0c0444173675d8a55d6c2412da1cac9fc9",
     "src/ekb_model_runtime/run_manager/registry.py": "597e1089bb9b0e7c849b4871dec1c5a29abeb10588416e06db27ae56dbfec79d",
     "src/ekb_model_runtime/run_manager/storage.py": "b15852925ac6c715ce3aca0dac7804b062ebb8ce02f71945ef24af7fadab38eb",
-    "src/ekb_model_runtime/run_manager/task_runs.py": "0ce6da97285041f5582cedbd7b2749f64c22acaae887e9c0de35af5ab7e80cfe",
+    "src/ekb_model_runtime/run_manager/task_runs.py": "2620e4e8a831b1701c532cb7d01cec5bb4ef74399c58773de8979959bc385966",
     "src/ekb_model_runtime/runtime_registry.py": "72bddf4bdbb05b06c30405d637e34a9321029fd42c1c8f2bbf6af19eb02a5f07",
     "src/ekb_model_runtime/worker_contract.py": "5947ce9655f4f7fa475ad5fdf8c85b5f421d9b707dd8fbec514132ea2dbcc1ed",
     "src/ekb_model_runtime/run_manager/agent_leases.py": "b2d801ef516a04cc1084e28cd63c1d8dbbb2985386f2adf1671a9c571b9c98be",
