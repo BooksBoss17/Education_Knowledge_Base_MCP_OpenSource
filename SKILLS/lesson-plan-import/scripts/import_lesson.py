@@ -1,0 +1,223 @@
+"""Preview complete lessons, bind review decisions, and publish an immutable package."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+from lesson_docx import read_lesson
+
+CATEGORY = "LESSON_PLANS"
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def encoded(obj):
+    return (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def checked(path):
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError(f"Redirected path: {path}")
+    return path
+
+
+def inventory(root):
+    checked(root)
+    result = {}
+    for path in sorted(root.rglob("*")):
+        checked(path)
+        if path.is_file():
+            result[path.relative_to(root).as_posix()] = sha(path)
+    return result
+
+
+def slug(title):
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:64].rstrip(" .")
+    return text or "教案"
+
+
+def put_directory(candidate, target):
+    if not target.exists():
+        try:
+            candidate.rename(target)
+            return
+        except OSError:
+            if not target.exists():
+                raise
+    if inventory(target) != inventory(candidate):
+        raise ValueError(f"Existing package differs: {target}")
+
+
+def validate_review(review, preview, required):
+    if review.get("preview_sha256") != preview:
+        raise ValueError("Review is for a different preview")
+    notes = review.get("notes")
+    if not isinstance(notes, dict) or set(notes) != set(required):
+        raise ValueError("Review must cover every source block")
+    if any(not isinstance(note, str) or not note.strip() for note in notes.values()):
+        raise ValueError("Missing source review notes")
+    if review.get("unresolved") != []:
+        raise ValueError("Unresolved review items remain")
+    return {
+        "preview_sha256": preview,
+        "notes": {k: notes[k] for k in required},
+        "unresolved": [],
+    }
+
+
+def process(source, workspace, review_path=None, edits_path=None):
+    workspace = workspace.resolve(strict=True)
+    source = source.resolve(strict=True)
+    if source.suffix.lower() != ".docx":
+        raise ValueError("Native lesson import requires DOCX")
+    scratch = checked(workspace / "tmp" / "lesson-plan-import")
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as temp:
+        work = Path(temp)
+        original = work / "input.docx"
+        shutil.copyfile(source, original)
+        source_hash = sha(original)
+        if sha(source) != source_hash:
+            raise ValueError("Source changed during preparation")
+        package = work / "lesson"
+        package.mkdir()
+        amendments = {}
+        if edits_path is not None:
+            amendments = json.loads(edits_path.read_text("utf-8-sig"))
+            if amendments.get("source_sha256") != source_hash or not isinstance(
+                amendments.get("paragraphs"), dict
+            ):
+                raise ValueError("Corrections must be bound to this source")
+        document, trace = read_lesson(
+            original, package, work, amendments.get("paragraphs", {})
+        )
+        (package / "教案.md").write_bytes(document.encode())
+        chapter = re.match(r"^\s*(\d+(?:\.\d+)+)", trace["title"])
+        filename_chapter = re.match(r"^\s*(\d+(?:\.\d+)+)", source.stem)
+        conflict = bool(
+            chapter and filename_chapter and chapter[1] != filename_chapter[1]
+        )
+        required = list(
+            dict.fromkeys(
+                p["anchor"].rsplit("-p", 1)[0].rsplit("-c", 1)[0]
+                if p["anchor"].startswith("t")
+                else p["anchor"]
+                for p in trace["paragraphs"]
+            )
+        )
+        for margin in trace["page_margins"]:
+            required.append(margin)
+        if conflict:
+            required.append("chapter-discrepancy")
+        backup_relative = Path("Original_Backup") / CATEGORY / source_hash / source.name
+        manifest = dict(
+            schema="lesson-plan-import-v1",
+            source_name=source.name,
+            source_sha256=source_hash,
+            original_backup=backup_relative.as_posix(),
+            filename_chapter=filename_chapter[1] if filename_chapter else None,
+            body_chapter=chapter[1] if chapter else None,
+            chapter_discrepancy=conflict,
+            required_review=required,
+            files=inventory(package),
+            **trace,
+        )
+        manifest_path = package / "manifest.json"
+        manifest_path.write_bytes(encoded(manifest))
+        token = sha(manifest_path)
+        preview = checked(scratch / "previews" / token)
+        if review_path is None:
+            preview.parent.mkdir(exist_ok=True)
+            put_directory(package, preview)
+            return dict(
+                preview_sha256=token,
+                preview=str(preview),
+                stages=len(trace["stages"]),
+                images=len(trace["images"]),
+                formulas=len(trace["formulas"]),
+                chapter_discrepancy=conflict,
+            )
+        if not preview.is_dir() or inventory(preview) != inventory(package):
+            raise ValueError("Create and verify the current preview before publishing")
+        manifest["review"] = validate_review(
+            json.loads(review_path.read_text("utf-8-sig")), token, required
+        )
+        manifest_path.write_bytes(encoded(manifest))
+        category = checked(workspace / "KNOWLEDGE_BASE" / CATEGORY)
+        category.mkdir(parents=True, exist_ok=True)
+        target = checked(category / (slug(trace["title"]) + "--" + source_hash[:16]))
+        backup = checked(workspace / backup_relative)
+        if target.exists():
+            existing = inventory(target)
+            if existing != inventory(package):
+                raise ValueError(f"Existing lesson or review differs: {target}")
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        # Install only complete bytes. A retry can finish a publication interrupted after backup.
+        try:
+            os.link(original, backup)
+        except FileExistsError:
+            pass
+        if sha(backup) != source_hash:
+            raise ValueError("Original backup differs")
+        put_directory(package, target)
+        return dict(
+            preview_sha256=token,
+            published=str(target),
+            manifest_sha256=sha(target / "manifest.json"),
+            original_backup=str(backup),
+        )
+
+
+def index(workspace):
+    category = checked(workspace.resolve(strict=True) / "KNOWLEDGE_BASE" / CATEGORY)
+    entries = []
+    for path in sorted(category.glob("*/manifest.json")):
+        value = json.loads(checked(path).read_bytes())
+        if value.get("schema") == "lesson-plan-import-v1":
+            entries.append(
+                dict(
+                    title=value["title"],
+                    source_sha256=value["source_sha256"],
+                    source_name=value["source_name"],
+                    body_chapter=value["body_chapter"],
+                    filename_chapter=value["filename_chapter"],
+                    chapter_discrepancy=value["chapter_discrepancy"],
+                    document=(path.parent / "教案.md").relative_to(category).as_posix(),
+                    stages=[
+                        {k: s[k] for k in ("id", "title")} for s in value["stages"]
+                    ],
+                )
+            )
+    return entries
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("preview", "publish", "index"))
+    parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--review", type=Path)
+    parser.add_argument("--edits", type=Path, help="Source-bound paragraph corrections")
+    args = parser.parse_args()
+    if (
+        (args.action == "index" and args.edits is not None)
+        or (args.action != "index") != (args.source is not None)
+        or (args.action == "publish") != (args.review is not None)
+    ):
+        parser.error(
+            "preview needs --source; publish needs --source and --review; index takes only --workspace"
+        )
+    value = (
+        index(args.workspace)
+        if args.action == "index"
+        else process(args.source, args.workspace, args.review, args.edits)
+    )
+    print(json.dumps(value, ensure_ascii=False))

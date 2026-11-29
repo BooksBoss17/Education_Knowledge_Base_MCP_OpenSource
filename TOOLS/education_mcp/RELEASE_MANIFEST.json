@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.15.1",
+  "release_id": "mcp-v0.15.2",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
@@ -24,5 +24,14 @@
     "vision_gate.py": "1f1bfbbf3e47cb5e53e31e06137a38f3dc6febf8c07fd88df1f418387e19c7d8",
     "workspace_manager.py": "1c40d05c1f4cbe9d61e7377a7d0c21ae3d655b611e4892ea28685a0fa4018977",
     "workspace_template.json": "1a61ac5507f0df3188b6f14db8d2ad222836fb5998cacac9e4a5702691bac042"
-  }
+  },
+  "skill_files": {
+    "SKILLS/education-import-orchestrator/SKILL.md": "c1c6028f76c131bf3ef385bd03b4114afaeb995935f09b3f9aa9938eef1d1204",
+    "SKILLS/lesson-plan-import/SKILL.md": "bbee45c68894613fe301cfaf3aff10fe1c4de1b9ea6058f650bfd305cfd2db9b",
+    "SKILLS/lesson-plan-import/agents/openai.yaml": "efdf533c8ba3eb8f4740fd41306af398186482ebece86d9bb665e426ca0eb63f",
+    "SKILLS/lesson-plan-import/references/FORMAT.md": "57849afbbc7b745e801d41b787a4d203f43bc92c72cc59f21e37e39528082a85",
+    "SKILLS/lesson-plan-import/scripts/import_lesson.py": "33d511871903a7b1df2696e7740049f6d3e8b8aaa33916690f6ed5eacf2956be",
+    "SKILLS/lesson-plan-import/scripts/lesson_docx.py": "b3ee5685bbac5da4eb7c74530e087c98f5040a5782362f44e6d123053bae848f"
+  },
+  "bundle_version": "0.15.2"
 }

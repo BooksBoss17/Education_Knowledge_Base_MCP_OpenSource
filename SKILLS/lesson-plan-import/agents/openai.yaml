@@ -1,0 +1,4 @@
+interface:
+  display_name: "教案导入"
+  short_description: "保留整份教学设计、环节内的师生活动、原生公式与板书图，回源审阅后入库"
+  default_prompt: "用 $lesson-plan-import 整理并预览这份教案。"
