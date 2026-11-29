@@ -5,18 +5,17 @@ import time
 
 SCHEMA={
     "name":"bilibili_download",
-    "description":"Inspect a Bilibili BV/video link or download one part into this workspace. Guest is default. Use start/status/list/cancel/retry/verify. Quality is a ceiling; read actual selection and manifest. The public build uses guest access.",
+    "description":"Inspect a Bilibili BV/video link or download one part into this workspace. Guest is default. Use start/status/list/cancel/retry/verify. Quality is a ceiling; read actual selection and manifest. Use open_ui only on explicit request for a human to use the local window. Account access uses only the current user's saved login.",
     "inputSchema":{"type":"object","additionalProperties":False,"required":["action"],"properties":{
-        "action":{"enum":["inspect","start","status","verify","list","cancel","retry"]},
+        "action":{"enum":["inspect","start","status","verify","list","cancel","retry","open_ui"]},
         "source":{"type":"string","maxLength":2048},"part":{"type":"integer","minimum":1,"maximum":99999},
-        "height":{"enum":[360,480,720,1080,2160]},"auth":{"enum":["guest"]},
+        "height":{"enum":[360,480,720,1080,2160]},"auth":{"enum":["guest","account"]},
         "job_id":{"type":"string","pattern":"^[0-9a-f]{32}$"},"tab":{"enum":["login","download","settings"]}}}}
 
 def call(service,action,**args):
     task=service._task_run.get()
     binding=[str(service.mcp_root),task] if task else None
     try:
-        require(args.get("auth","guest")=="guest" and action!="open_ui","GUEST_ONLY","Public download uses guest access.")
         result=command(service.workspace,action,task=binding,**args)
         # Keep the outer task call open until its new worker has registered.
         if binding and action in ("start","retry") and result["state"]=="STARTING":

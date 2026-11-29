@@ -18,10 +18,13 @@ CAPABILITIES = {
     "table_structure",
     "table_cell_detection",
     "asr",
+    "forced_alignment",
     "embedding",
 }
 
 _TASK_CAPABILITY = {
+    "automatic_speech_recognition": "asr",
+    "forced_alignment": "forced_alignment",
     "layout_detection": "layout",
     "text_detection": "ocr_text",
     "text_recognition": "ocr_text",

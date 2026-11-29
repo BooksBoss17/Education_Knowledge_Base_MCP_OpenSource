@@ -155,6 +155,18 @@ def command(ws,action,task=None,**args):
             verified=False
         require(verified,"ARTIFACT_CHANGED","成品或来源清单已更改。")
         return {"verified":True,"job_id":jid,"sha256":receipt["sha256"],"size":receipt["size"]}
+    if action == "open_ui":
+        tab = args.get("tab", "login")
+        require(tab in ("login", "download", "settings"), "INVALID_TAB", "页面无效。")
+        try:
+            import tkinter
+        except ImportError:
+            raise Failure("UI_UNAVAILABLE", "请安装含 Tcl/Tk 的 Windows Python 3.11。") from None
+        subprocess.Popen([sys.executable, "-I", "-X", "utf8", str(ROOT / "account_window.py"),
+                          "--workspace", str(ws), "--tab", tab],
+                         env=child_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        return {"state":"UI_OPENED","auth_default":"guest"}
     spec=spec_for(ws,args) if action=="start" else None
     with connect(ws) as db:
         db.execute("BEGIN IMMEDIATE")
