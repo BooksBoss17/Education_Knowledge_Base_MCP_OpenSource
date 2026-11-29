@@ -19,6 +19,7 @@ from .common import ACTIVE, RunManagerError, RotatingLog, atomic_json, bounded_n
 from .ipc import auth_key, mac, receive, secure_root, send
 from .process import NamedMutex, OwnedProcess, WindowsJob, in_any_job, mutex_name, process_identity
 from .registry import ResourceAdapter, load_registry, requirement, verify_runtime_files
+from .adaptive_dispatch import AdaptiveDispatch
 from .storage import Store
 from .task_runs import TaskRuns
 from .import_batches import ImportBatches
@@ -30,6 +31,19 @@ def policy_identity(policy):
     if identity.get("mode") == "auto" and "nominal_ram_cap_gib" in identity:
         identity.pop("project_ram_cap_gib", None)
     return identity
+
+
+def record_resource_sample(summary, observed):
+    summary["samples"] += 1
+    for prefix, fields, choose in (
+        ("sampled_peak_", ("group_current_bytes", "group_working_bytes", "gpu_used_bytes"), max),
+        ("sampled_min_", ("physical_free_bytes", "commit_headroom_bytes"), min),
+    ):
+        for name in fields:
+            value = observed.get(name)
+            if value is not None:
+                key = prefix + name
+                summary[key] = choose(summary.get(key, value), value)
 
 
 class Manager:
@@ -47,6 +61,7 @@ class Manager:
         self.submission_lock = threading.Lock()
         self.draining = False
         self.stop = threading.Event()
+        self.adaptive = (AdaptiveDispatch(self, policy_identity) if registry.get("adaptive_dispatch") is True else None)
         self.events = RotatingLog(self.root / "manager.jsonl")
         self.identity = process_identity(os.getpid())
         self.server = None
@@ -63,7 +78,15 @@ class Manager:
                                   "previous_identity": old, "observed_identity": observed,
                                   "identity_matches": bool(old and old == observed)})
 
+    def capacity(self):
+        if self.adaptive is None:
+            return {"schema":"ekb-adaptive-capacity-v1","local_worker_limit":1,
+                    "suggested_agent_limit":1,"reasons":["LEGACY_SCHEDULER"]}
+        return self.adaptive.capacity()
+
     def dispatch(self, operation, args):
+        if operation == "capacity":
+            return self.capacity()
         if operation == "ping":
             return self.endpoint
         if operation == "register_workspace":
@@ -196,7 +219,12 @@ class Manager:
         requested = {key: max(value, program["requirement"][key]) for key, value in requested.items()}
         effective_policy = None
         try:
-            effective_policy = self.adapter.policy(self.adapter.sample())
+            if self.adaptive:
+                observation = self.adaptive.observation(program["resource_kind"])
+                if observation:
+                    effective_policy = self.adaptive.policy(program["resource_kind"], observation)
+            else:
+                effective_policy = self.adapter.policy(self.adapter.sample())
         except Exception as error:
             if policy is not None:
                 raise RunManagerError("POLICY_CANNOT_BE_VERIFIED", str(error)) from error
@@ -260,7 +288,7 @@ class Manager:
 
     def step(self):
         self.release_orphaned_jobs()
-        if self.orphan_records:
+        if self.orphan_records and not self.adaptive:
             return
         with self.active_lock:
             running = list(self.active.items())
@@ -287,22 +315,32 @@ class Manager:
                 self.finish(job, "FAILED", {"code": "WORKER_RUN_TIMEOUT"})
                 continue
             try:
-                observed = self.adapter.sample()
+                if self.adaptive:
+                    observed = self.adaptive.observation(job["resource_kind"])
+                    if observed is None:
+                        # A cached sensor gap blocks new affected work; keep polling the owned tree.
+                        continue
+                    usage = owned.job.sample_memory(pids=owned.job.pids())
+                    observed.update(owned_private_bytes=usage["group_current_bytes"],
+                                    owned_working_bytes=usage["group_working_bytes"])
+                else:
+                    observed = self.adapter.sample()
                 observed.update(owned.job.sample_memory())
                 summary = owned.summary
-                summary["samples"] += 1
-                for name in ("group_current_bytes", "group_working_bytes", "gpu_used_bytes"):
-                    summary["sampled_peak_" + name] = max(summary.get("sampled_peak_" + name, 0), observed.get(name, 0))
-                for name in ("physical_free_bytes", "commit_headroom_bytes"):
-                    if name in observed:
-                        summary["sampled_min_" + name] = min(summary.get("sampled_min_" + name, observed[name]), observed[name])
-                verdict = self.adapter.check(job["policy"], observed)
+                record_resource_sample(summary, observed)
+                if self.adaptive and job["resource_kind"] == "cpu":
+                    verdict = {"decision":"CONTINUE","allowed":True}
+                else:
+                    verdict = self.adapter.check(job["policy"], observed)
                 owned.resources.event({"epoch": time.time(), "observation": observed, "verdict": verdict})
                 self.store.transition(identifier, "RUNNING", updates={"latest_observation": observed, "resource_summary": summary}, expected=("RUNNING",))
                 if verdict.get("decision") == "STOP" or verdict.get("allowed") is False:
                     self.finish(job, "FAILED", {"code": "RESOURCE_BOUND_EXCEEDED", "details": verdict})
             except Exception as error:
                 self.finish(job, "FAILED", {"code": "RESOURCE_OBSERVATION_FAILED", "message": str(error)})
+        if self.adaptive:
+            self.adaptive.schedule()
+            return
         # Conservative initial scheduler: one controlled heavy task globally,
         # including CPU test workers. No two workspaces can both reserve GPU0.
         self.store.expire_waiting(time.time())
@@ -361,6 +399,8 @@ class Manager:
             environment = {key: value for key, value in os.environ.items() if key not in {"PYTHONPATH", "PYTHONHOME"}}
             environment.update(EKB_RUN_MANAGER_HOME=str(self.root), EKB_MANAGED_JOB_ID=job["job_id"],
                                BEMARKDOWN_HOST_MEMORY_POLICY_JSON=canonical(job["policy"]), PYTHONIOENCODING="utf-8")
+            if self.adaptive and job["resource_kind"] == "cpu":
+                environment.pop("BEMARKDOWN_HOST_MEMORY_POLICY_JSON", None)
             # Leave an explicit bounded controller allowance outside the worker
             # Job. Live observations include the worker tree and policy floors.
             cap = job["policy"].get("project_ram_cap_gib")

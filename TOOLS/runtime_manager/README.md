@@ -5,3 +5,5 @@
 `runtime_jobs` 支持 list/status/adopt/cancel。恢复时先查原任务；取消仅针对指定任务及其拥有的进程。错误或中断保留证据，不自动重新执行已成功的推理。
 
 当前转换使用版面、公式、表格、文字四个 API。注册表提供 `education-convert` 和 `native-convert` 两个转换程序。API-only 安装使用外部模型服务，由使用者配置模型的资源预算。
+
+Task-scoped source-image reads use the managed CPU queue. Use runtime_jobs capacity for device budgets and inspect for agent leases and waiting reasons. GPU providers require a verified device mapping. The display GPU runs one heavy job at a time.

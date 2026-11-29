@@ -136,7 +136,7 @@ or process image name.
 States: `QUEUED`, `WAITING_RESOURCES`, `STARTING`, `RUNNING`,
 `CANCEL_REQUESTED`, then `SUCCEEDED`, `FAILED`, `CANCELLED`, `INTERRUPTED`,
 `CAPACITY_INSUFFICIENT` or `WAIT_EXPIRED`. The initial implementation is
-conservative: **one controlled heavy task globally**, including CPU probes.
+device-aware in the installed adaptive registry. Legacy registries retain the single-worker fallback.
 FIFO queue selection uses `created ASC`; history listing uses newest first.
 Cancellation remains observable while a task waits. Waits and runs have explicit
 finite deadlines. Requirements exceeding capacity are terminal, not infinite
@@ -194,3 +194,5 @@ Windows sharing conflicts, permitted client-Job breakaway and denied breakaway.
 It does not load models or repeat the frozen 434-item evaluation. Real MCP/CLI/
 Hardware policy and model validation belong to host
 integration acceptance; arbitrary manually started scripts are not managed.
+
+Task-scoped source-image reads use the managed CPU queue. Use runtime_jobs capacity for device budgets and inspect for agent leases and waiting reasons. GPU providers require a verified device mapping. The display GPU runs one heavy job at a time.

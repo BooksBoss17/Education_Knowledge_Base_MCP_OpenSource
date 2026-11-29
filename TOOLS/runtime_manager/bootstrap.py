@@ -74,6 +74,14 @@ def registry(mcp_root, python):
             programs[name]['resource_kind']='cpu'
             programs[name]['gpu_key']='EXTERNAL_API'
             programs[name]['requirement']=dict(extra_private_bytes=512*1024**2,extra_physical_bytes=512*1024**2,extra_gpu_mib=0)
+    # A review render is CPU-only even when the associated conversion used CUDA.
+    source_reader = root / 'TOOLS/education_mcp/source_image_worker.py'
+    if source_reader.is_file():
+        programs['education-source-image'] = dict(
+            python=str(conversion_python), script=str(source_reader), script_sha256=sha(source_reader),
+            installed_root=str(root), resource_kind='cpu',
+            requirement=dict(extra_private_bytes=512 * 1024**2, extra_physical_bytes=512 * 1024**2, extra_gpu_mib=0),
+            runtime_files=programs['education-convert']['runtime_files'])
     speech = root / 'TOOLS/speech_transcribe'
     speech_python = root / '.local/runtimes/qwen3-speech-006/Scripts/python.exe'
     local_speech = speech_python.is_file() and all(
@@ -96,7 +104,7 @@ def registry(mcp_root, python):
             resource_kind='gpu' if local_speech else 'cpu', gpu_key='GPU:0' if local_speech else 'EXTERNAL_API',
             requirement=dict(extra_private_bytes=ram,extra_physical_bytes=ram,extra_gpu_mib=0),
             runtime_files={str(path):sha(path) for path in bindings})
-    value = dict(schema='ekb-run-manager-registry-v1', programs=programs,
+    value = dict(schema='ekb-run-manager-registry-v1', programs=programs, adaptive_dispatch=True,
                  resource_policy=dict(module_path=str(policy), sha256=sha(policy), gpu_index=0, mode=mode))
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2).encode('utf-8')
     # Runtime absolute paths are generated on this machine, never shipped in a release.

@@ -68,7 +68,7 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.15.1'
+                    assert initialization['serverInfo']['version'] == '0.15.3'
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}
@@ -105,8 +105,10 @@ def main():
                     assert set(replacements['items']['properties']) == {'old', 'new', 'source_evidence'}
                     bootstrap = runpy.run_path(str(ROOT/'TOOLS/runtime_manager/bootstrap.py'))
                     _, programs = bootstrap['registry'](ROOT, sys.executable)
-                    assert set(programs) == {'education-convert', 'native-convert'}
-                    assert all(row['gpu_key'] == 'EXTERNAL_API' for row in programs.values())
+                    assert set(programs) == {'education-convert', 'native-convert', 'education-source-image'}
+                    assert programs['education-source-image']['resource_kind'] == 'cpu'
+                    assert all(programs[name]['gpu_key'] == 'EXTERNAL_API' for name in ('education-convert','native-convert'))
+                    assert all(row['requirement']['extra_gpu_mib'] == 0 for row in programs.values())
                     a, b = uuid.uuid4().hex, uuid.uuid4().hex
                     for task in (a,b):
                         jobs.append(task)
@@ -114,6 +116,15 @@ def main():
                     capture = run_action('inspect',a)['capture_id']
                     assert capture == run_action('inspect',b)['capture_id']
                     rpc('tools/call',name='knowledge_workspace',arguments={'action':'inspect','task_run_id':a})
+                    caps = run_action('capacity', a)
+                    assert caps['schema']=='ekb-adaptive-capacity-v1' and caps['cpu_logical']>0
+                    token = uuid.uuid4().hex
+                    deadline = time.monotonic()+45
+                    while not run_action('claim_agent',a,agent_lease_id=token,work_key="fixture")['granted']:
+                        assert time.monotonic()<deadline
+                        time.sleep(.25)
+                    assert run_action('inspect',a)['agents']['active'][0]['id']==token
+                    run_action('release_agent',a,agent_lease_id=token)
                     first = finish(a,'complete')
                     assert first['state']=='COMPLETED' and not first['receipt']['monitor']['released_here']
                     second = finish(b,'pause')

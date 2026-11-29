@@ -7,6 +7,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from . import agent_leases
 from .common import ACTIVE, RunManagerError
 from .process import process_identity
 
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS task_calls(id TEXT PRIMARY KEY, task TEXT NOT NULL, i
 CREATE INDEX IF NOT EXISTS pending_task_calls ON task_calls(task);
 CREATE TABLE IF NOT EXISTS task_jobs(job TEXT NOT NULL, task TEXT NOT NULL, PRIMARY KEY(job,task));
 CREATE INDEX IF NOT EXISTS jobs_for_task ON task_jobs(task);
-"""
+""" + agent_leases.DDL
 
 def link_job(db, job, task, reused):
     # An existing job from an older registry may belong to a legacy caller.
@@ -65,11 +66,15 @@ class TaskRuns:
 
     def status(self,task,workspace):
         row=self.record(task,workspace)
+        budget = (agent_leases.capacity(self.manager) if row["state"] == "OPEN" else
+                  {"suggested_agent_limit": 0, "reasons": ["TASK_RUN_NOT_OPEN"]})
         with self.store.connect() as db:
+            agent_leases.reap(db, time.time())
+            agents = agent_leases.summary(db, task, workspace, budget)
             jobs=db.execute("SELECT j.job_id,j.state FROM jobs j JOIN task_jobs l ON l.job=j.job_id WHERE l.task=? ORDER BY j.created",(task,)).fetchall()
             calls=db.execute("SELECT count(*) FROM task_calls WHERE task=?",(task,)).fetchone()[0]
         return dict(task_run_id=task,state=row["state"],outcome=row["outcome"],capture_id=row["capture"],
-                    jobs=[dict(j) for j in jobs],inflight_calls=calls,receipt=json.loads(row["receipt"]) if row["receipt"] else None)
+                    jobs=[dict(j) for j in jobs],inflight_calls=calls,agents=agents,receipt=json.loads(row["receipt"]) if row["receipt"] else None)
 
     def begin(self,task,workspace,resume):
         self.store.workspace(workspace)
@@ -100,6 +105,8 @@ class TaskRuns:
         if action in ("begin","resume"):
             return self.begin(task,workspace,action=="resume")
         row=self.record(task,workspace)
+        if action in ("claim_agent", "heartbeat_agent", "release_agent"):
+            return agent_leases.operation(self.manager, row, action, args)
         if action=="inspect":
             return self.status(task,workspace)
         if action in ("enter","leave"):
@@ -111,6 +118,8 @@ class TaskRuns:
                         raise RunManagerError("TASK_RUN_NOT_OPEN")
                     if not identity or not identity.get("created") or process_identity(identity["pid"])!=identity:
                         raise RunManagerError("UNCONFIRMED_CALL_OWNER")
+                    if args.get("agent_lease_id") is not None:
+                        agent_leases.attach_call(db, task, call, args["agent_lease_id"], args.get("work_key"))
                     db.execute("INSERT INTO task_calls VALUES(?,?,?)",(call,task,json.dumps(identity,sort_keys=True)))
                 else:
                     db.execute("DELETE FROM task_calls WHERE id=? AND task=? AND identity=?",
@@ -151,6 +160,12 @@ class TaskRuns:
                     db.execute("DELETE FROM task_calls WHERE id=?",(call["id"],))
                 else:
                     return
+            if row["outcome"] == "cancel":
+                db.execute("UPDATE agent_leases SET state='DRAINING' WHERE task=? AND state='ACTIVE'", (task,))
+            agent_leases.reap(db, time.time())
+            if db.execute("SELECT 1 FROM agent_leases WHERE task=? AND state IN ('ACTIVE','DRAINING') LIMIT 1",
+                          (task,)).fetchone():
+                return
             db.commit()
             jobs=db.execute("SELECT j.job_id,j.state,j.data,j.error,j.identity FROM jobs j JOIN task_jobs l ON j.job_id=l.job WHERE l.task=?",(task,)).fetchall()
             waiting=False

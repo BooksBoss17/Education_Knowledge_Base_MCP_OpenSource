@@ -23,7 +23,7 @@ import uuid
 import zipfile
 from urllib.parse import unquote
 
-VERSION = "0.15.1"
+VERSION = "0.15.3"
 RASTER_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff'})
 IMAGE_REVIEW = runpy.run_path(str(Path(__file__).with_name("image_review.py")))
 WORKSPACE_MANAGER = runpy.run_path(str(Path(__file__).with_name("workspace_manager.py")))["WorkspaceManager"]
@@ -142,7 +142,7 @@ TOOLS = [
         "decision":{"enum":["keep","correct"]},"replacements":{"type":"array","items":schema({"old":STRING,"new":STRING},["old","new"])},
         "parts":{"type":"array","items":schema({"page":{"type":"integer"},"line":{"type":"integer"},"title":STRING,"kind":STRING},["page","line","title","kind"])}
     },["action"])},
-    {"name": "runtime_jobs", "description": "List, inspect, adopt or explicitly cancel persistent managed tasks in this MCP workspace. begin with a saved 32-hex task_run_id before dispatch. Pass it on business calls. end with outcome complete/pause/cancel drains registered work, releases monitoring and records a durable receipt; inspect until terminal. resume reopens a paused task. Reconnect to the same workspace to resume observation. Check the registry before submitting a duplicate.", "inputSchema": schema({"action": {"type": "string", "enum": ["list", "status", "adopt", "cancel", "begin", "inspect", "resume", "end"]}, "job_id": JOB, "reason": STRING, "outcome":{"enum":["complete","pause","cancel"]}}, ["action"])},
+    {"name": "runtime_jobs", "description": "List, inspect, adopt or explicitly cancel persistent managed tasks in this MCP workspace. begin with a saved 32-hex task_run_id before dispatch. Pass it on business calls. end with outcome complete/pause/cancel drains registered work, releases monitoring and records a durable receipt; inspect until terminal. resume reopens a paused task. Reconnect to the same workspace to resume observation. capacity reports current device headroom. claim_agent takes task_run_id, agent_lease_id and work_key. Pass the lease on agent business calls; heartbeat_agent renews and release_agent returns it. inspect shows occupied slots.", "inputSchema": schema({"action": {"type": "string", "enum": ["list", "status", "adopt", "cancel", "begin", "inspect", "resume", "end", "capacity", "claim_agent", "heartbeat_agent", "release_agent"]}, "work_key": {"type":"string","minLength":1,"maxLength":256}, "job_id": JOB, "reason": STRING, "outcome":{"enum":["complete","pause","cancel"]}}, ["action"])},
     {"name":"bemarkdown_vision", "description":"Required first step: this MCP supports only image-capable models. Request action=challenge, visually read the six symbols in the returned image, then verify with challenge_id and answer. Do not guess, use filenames, or read server internals. Text-only callers cannot use conversion/review/textbook tools. Repeat after changing model, reconnecting or 30 minutes idle.", "inputSchema":schema({"action":{"type":"string","enum":["challenge","verify","status"]},"challenge_id":STRING,"answer":STRING},["action"])},
     {"name": "knowledge_workspace", "description": "Inspect the automatically initialized knowledge workspace. Default inspect only reports missing folders. inventory lists file names, extensions and counts with pagination. Use repair only for directories the user explicitly asks to create; configure replaces the default directory framework without moving/deleting existing content or creating missing directories. Agent only triggers actions and reports results.", "inputSchema": schema({"action": {"type": "string", "enum": ["inspect", "inventory", "repair", "configure"]}, "directories": {"type": "array", "maxItems": 1000, "items": STRING}, "prefix": STRING, "offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}})},
     {"name": "bemarkdown_info", "description": "Describe local conversion and source-based review workflow. No accuracy score is inferred from successful execution.", "inputSchema": schema({})},
@@ -159,6 +159,7 @@ TOOLS = [
 for _tool in TOOLS:
     if _tool["name"] != "runtime_monitor":
         _tool["inputSchema"]["properties"]["task_run_id"] = JOB
+        _tool["inputSchema"]["properties"]["agent_lease_id"] = JOB
 
 
 @contextmanager
@@ -589,6 +590,9 @@ class Service:
             return text_result(MONITOR["command"](self, **args))
         database = self.workspace_manager.safe_path("tmp/runtime-monitor") / "captures.sqlite3"
         task=args.get("task_run_id")
+        lease = args.get("agent_lease_id")
+        if lease is not None and not task:
+            raise ValueError("agent_lease_id requires task_run_id")
         if not task or name=="runtime_jobs":
             return MONITOR["observed_call"](database,name,args,lambda: self._dispatch(name,args))
         bridge=runpy.run_path(str(Path(__file__).with_name("managed_bridge.py")))
@@ -597,7 +601,11 @@ class Service:
         identity=helpers["runtime"](self.mcp_root)[4](os.getpid())
         call_id=uuid.uuid4().hex
         fields=dict(call_id=call_id,identity=identity)
-        business_args={k:v for k,v in args.items() if k!="task_run_id"}
+        if lease is not None:
+            fields["agent_lease_id"] = lease
+            if name in ("exercise_import", "checklist_import", "textbook_import") and args.get("import_id"):
+                fields["work_key"] = args["import_id"]
+        business_args={k:v for k,v in args.items() if k not in ("task_run_id", "agent_lease_id")}
         token=self._task_run.set(task)
         try:
             client.task_run("enter",self.workspace,task,**fields)
@@ -645,6 +653,9 @@ class Service:
             client = bridge["manager"](self)
             return text_result(client.import_batch(action,self.workspace,batch,**fields))
         if name == "bemarkdown_source":
+            if self._task_run.get() and args.get("kind") == "image":
+                reader = runpy.run_path(str(Path(__file__).with_name("source_image_worker.py")))
+                return reader["read_in_queue"](self, args)
             return self.source(**args)
         if name == "bemarkdown_read" and args.get("kind") == "asset":
             if set(args) != {"job_id", "kind", "asset_name"}:

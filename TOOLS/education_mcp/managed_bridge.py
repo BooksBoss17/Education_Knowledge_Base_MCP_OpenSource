@@ -69,7 +69,14 @@ def status(service, job_id):
     return state
 
 
-def call(service, action='list', job_id=None, reason=None, task_run_id=None, outcome=None):
+def call(service, action='list', job_id=None, reason=None, task_run_id=None, outcome=None,
+         agent_lease_id=None, work_key=None):
+    if action == 'capacity':
+        return manager(service)._call('capacity')
+    if action in ('claim_agent', 'heartbeat_agent', 'release_agent'):
+        client = bootstrap(service)['existing_client'](service.mcp_root)
+        return client.task_run(action, service.workspace, task_run_id, agent_lease_id=agent_lease_id,
+                               work_key=work_key, reason=reason)
     if action in ('begin','resume','inspect','end'):
         client=manager(service) if action in ('begin','resume') else bootstrap(service)['existing_client'](service.mcp_root)
         return client.task_run(action,service.workspace,task_run_id,**({'outcome':outcome} if action=='end' else {}))
