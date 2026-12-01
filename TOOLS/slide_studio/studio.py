@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -18,7 +19,7 @@ import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
-from deck import Conflict, blank, check
+from deck import Conflict, apply_edits, blank, check, uid
 from example import example
 from portable import ROOT, filename, import_ppt, offline, read_html
 from store import Store, dump
@@ -50,11 +51,52 @@ def save_feedback_file(library, name, stream, size):
     return str(path.resolve())
 
 
+def save_presentation_ink(server, key, args):
+    store = server.store
+    command = dict(op="edit", request=args.get("request") or uid(), actor="放映批注",
+                   base=args["base"], edits=args["edits"])
+    source = server.presentation_file
+    if source is None:
+        return store.transact(key, command)
+    check(key == server.presentation_key, "当前放映文件已切换")
+    state = store.state(key)
+    check(command["base"] == state["revision"], "放映版本已变化，请重新打开")
+    deck = apply_edits(state["deck"], state["deck"], command["edits"])
+    content = offline(store, key, deck=deck).encode("utf8")
+    digest = hashlib.sha256(content).digest()
+    lock = source.with_name("." + source.name + ".classpage-lock")
+    try:
+        handle = lock.open("xb")
+    except FileExistsError as err:
+        raise Conflict("课件文件正在保存，请稍后重试") from err
+    temporary = None
+    try:
+        handle.close()
+        with tempfile.NamedTemporaryFile(dir=source.parent, delete=False) as out:
+            temporary = Path(out.name)
+            out.write(content)
+            out.flush()
+            os.fsync(out.fileno())
+        with source.open("rb") as current:
+            old = hashlib.file_digest(current, "sha256").digest()
+        if old == digest:
+            return {"saved": True}
+        if old != server.presentation_digest:
+            raise Conflict("原文件已被其他程序修改，请先保留原文件并重新打开")
+        os.replace(temporary, source)
+        server.presentation_digest = digest
+        return {"saved": True}
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        lock.unlink(missing_ok=True)
+
+
 def import_path(store, path, *, reopen=False):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() in {".ppt", ".pptx"}:
         return import_ppt(store, path, reopen=reopen)
-    check(path.suffix.lower() == ".html", "支持 PPT、PPTX 或课件 HTML")
+    check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
     return read_html(
         store,
@@ -345,6 +387,9 @@ class HTTP(BaseHTTPRequestHandler):
             if path.startswith("/api/open/"):
                 self.send(200, store.state(path.split("/")[-1], opened=True))
                 return
+            if path.startswith("/api/presentation-ink/"):
+                self.send(200, save_presentation_ink(self.server, path.split("/")[-1], args))
+                return
             if path.startswith("/api/edit/"):
                 self.send(200, store.transact(path.split("/")[-1], args))
                 return
@@ -399,7 +444,9 @@ class HTTP(BaseHTTPRequestHandler):
             return
         elif path.startswith("/api/export/"):
             key = path.split("/")[-1]
-            name = filename(store.state(key)["deck"]["title"])
+            export_format = parse_qs(urlsplit(self.path).query).get("format", ["html"])
+            check(export_format in (["html"], ["htmlppt"]), "未知的课件导出格式")
+            name = filename(store.state(key)["deck"]["title"], "." + export_format[0])
             self.send(
                 200,
                 offline(store, key).encode(),
@@ -480,6 +527,7 @@ def main():
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--desktop", action="store_true", help="Run for a desktop host over private stdio")
+    parser.add_argument("--presentation-file", action="store_true", help="Save confirmed presenter ink to the supplied slide file")
     parser.add_argument("--open", type=Path, help="Open a local course in the editor")
     parser.add_argument(
         "action",
@@ -517,6 +565,13 @@ def main():
         params = json.loads(args.args.read_text("utf-8-sig")) if args.args else {}
         print(dump(agent_call(store, args.action, params)))
         return
+    source = None
+    digest = None
+    if args.presentation_file:
+        check(args.desktop and args.open and args.open.suffix.lower() in {".html", ".htmlppt"}, "需要指定放映文件")
+        source = args.open.resolve(strict=True)
+        with source.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").digest()
     target = import_path(store, args.open, reopen=True) if args.open else None
     if not store.library():
         store.create(example())
@@ -528,6 +583,7 @@ def main():
     server.worker_model = ""
     server.worker_stop = None
     server.store = store
+    server.presentation_file, server.presentation_digest, server.presentation_key = source, digest, target
     wake_stop = threading.Event()
     wake_worker = threading.Thread(target=codex_notify.watch, args=(store, wake_stop), daemon=True)
     wake_worker.start()
@@ -545,7 +601,7 @@ def main():
         print(dump({"url": url, "deck": target}), flush=True)
     else:
         connection.write_text(dump({"url": url, "pid": os.getpid()}), "utf8")
-        print("课页 Studio " + url, flush=True)
+        print("可页 " + url, flush=True)
         if not args.no_browser:
             webbrowser.open(url)
     try:

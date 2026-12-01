@@ -145,7 +145,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","version":"1.1"}}
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.4.0"}}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":

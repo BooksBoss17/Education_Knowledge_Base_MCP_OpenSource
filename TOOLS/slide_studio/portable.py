@@ -1,4 +1,4 @@
-"""Read WPS native object exports, legacy knowledge packages and Studio HTML."""
+"""Read WPS native object exports, legacy knowledge packages and Keye HTML."""
 
 import base64
 import hashlib
@@ -12,7 +12,7 @@ import struct
 import subprocess
 import tempfile
 
-from deck import add_element, blank, check, element, slide, validate
+from deck import add_element, asset_ids, blank, check, element, slide, validate
 from motion import NATIVE_EFFECT, NATIVE_TRANSITION, player_script
 
 ROOT = Path(__file__).resolve().parent
@@ -321,9 +321,12 @@ def import_ppt(store, source, *, reopen=False):
         return from_layers(store, folder, source.stem, copy, fingerprint=fingerprint)
 
 
-def offline(store, key):
+def offline(store, key, *, deck=None):
     ui = ROOT / "ui"
     pack = store.portable(key)
+    if deck is not None:
+        check(asset_ids(deck).issubset(pack["assets"]), "批注引用了课件中不存在的素材")
+        pack["deck"] = deck
     data = (
         json.dumps(pack, ensure_ascii=True, separators=(",", ":"))
         .replace("<", "\\u003c")
@@ -339,12 +342,11 @@ def offline(store, key):
         + data
         + "</script><script>"
         + player_script(pack["deck"])
-        + "</script><script>const p=JSON.parse(document.querySelector('#classpage-data').textContent);"
-        + "document.title=p.deck.title;Classpage.play(p.deck,id=>p.assets[id],stage,controls);</script></html>"
+        + "</script><script>Classpage.playOffline();</script></html>"
     )
 
 
-def filename(title):
+def filename(title, suffix=".html"):
     result = (
         re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip().rstrip(". ")[:140]
         or "课件"
@@ -358,4 +360,4 @@ def filename(title):
         *(f"LPT{i}" for i in range(1, 10)),
     }:
         result = "_" + result
-    return result + ".html"
+    return result + suffix

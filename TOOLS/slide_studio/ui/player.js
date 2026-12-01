@@ -42,7 +42,10 @@ window.Classpage = (() => {
       obj.asset &&
       obj.original &&
       Object.keys(obj.original).every((k) => obj.original[k] === obj[k]);
-    if (obj.type === "component") {
+    if (obj.type === "ink") {
+      box.classList.add("ink-object");
+      face.append(inkCanvas(obj));
+    } else if (obj.type === "component") {
       if (!live && obj.poster) {
         const img = el("img");
         img.src = assetURL(obj.poster);
@@ -324,6 +327,10 @@ window.Classpage = (() => {
       notes = el("aside", "speaker-notes");
     notes.hidden = true;
     stage.replaceChildren(canvas, notes);
+    function finishTransition() {
+      if (transitionAnimation?.playState === "running") transitionAnimation.finish();
+    }
+    const ink = createPresenterInk(deck, finishTransition);
     function button(label, action) {
       const b = el("button");
       b.textContent = label;
@@ -352,6 +359,7 @@ window.Classpage = (() => {
     }
     const current = () => deck.slides[deck.order[page]];
     function draw(change, instant = false) {
+      if (change || instant) ink.end();
       cancel();
       if (change) {
         transitionAnimation?.cancel();
@@ -391,7 +399,8 @@ window.Classpage = (() => {
         }
       }
       if (change || instant) mount(canvas, deck, current(), assetURL, true, true);
-      fit(canvas, stage, deck);
+      const scale = fit(canvas, stage, deck);
+      if (change || instant) ink.mount(canvas, deck.order[page], scale);
       notes.textContent = current().notes || current().title;
       cancel = animate(canvas, current(), step, instant, instant);
       status.textContent =
@@ -444,12 +453,46 @@ window.Classpage = (() => {
       }
       lastSlide = current();
     }
+    let deciding = false;
+    const requestExit = (leave = opts.close) => {
+      if (deciding || !leave) return;
+      const edits = ink.edits();
+      if (!edits.length) { leave(); return; }
+      const request = Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,"0")).join("");
+      deciding = true;
+      const dialog = el("dialog","ink-exit"), question = el("p");
+      question.textContent = opts.inkQuestion || "保存本次放映的笔迹更改吗？";
+      dialog.setAttribute("aria-label","保存笔迹");
+      let saving = false;
+      const dismiss = () => { dialog.close(); dialog.remove(); deciding = false; };
+      const yes = button("是，保存", async () => {
+        if (saving) return;
+        saving = true;
+        for (const b of dialog.querySelectorAll("button")) b.disabled = true;
+        try { await opts.saveInk(edits, request); }
+        catch (error) {
+          question.textContent = "未能保存：" + error.message;
+          saving = false;
+          for (const b of dialog.querySelectorAll("button")) b.disabled = false;
+          return;
+        }
+        dismiss(); leave();
+      });
+      dialog.oncancel = e => { e.preventDefault(); if (!saving) dismiss(); };
+      dialog.append(question, yes, button("否，不保存", () => { dismiss(); leave(); }), button("继续放映", dismiss));
+      stage.parentElement.append(dialog);
+      dialog.showModal();
+      yes.focus();
+    };
     const key = (e) => {
-      if (e.key === " " && e.target === toggle) return;
+      if (deciding) return;
       if (e.key === "Escape" && opts.close) {
-        opts.close();
+        e.preventDefault();
+        requestExit();
         return;
       }
+      if (controls.contains(e.target) &&
+          (e.target.matches("input") || (e.key === " " && e.target.closest("button")))) return;
       if (["ArrowRight", " ", "PageDown"].includes(e.key)) {
         e.preventDefault();
         next();
@@ -463,22 +506,25 @@ window.Classpage = (() => {
       button("‹ 上一步", previous),
       status,
       button("下一步 ›", next),
+      ink.tools,
       button("备注", () => {
         notes.hidden = !notes.hidden;
       }),
       button("全屏", opts.fullscreen || (() => stage.parentElement.requestFullscreen?.().catch(() => {}))),
     );
+    if (opts.nextScreen) controls.append(button("切换屏幕", opts.nextScreen));
     if (opts.feedback)
       controls.append(
-        button("反馈此刻", () => opts.feedback(deck.order[page], step)),
+        button("反馈此刻", () => requestExit(() => opts.feedback(deck.order[page], step))),
       );
-    if (opts.close) controls.append(button("退出", opts.close));
+    if (opts.close) controls.append(button("退出", () => requestExit()));
     const toggle = button("", () =>
       setControlsCollapsed(!controls.classList.contains("controls-collapsed")),
     );
     toggle.type = "button";
     toggle.className = "controls-toggle";
     function setControlsCollapsed(collapsed) {
+      if (collapsed) ink.closeSettings();
       controls.classList.toggle("controls-collapsed", collapsed);
       const label = collapsed ? "展开放映控制" : "收起放映控制";
       toggle.setAttribute("aria-expanded", String(!collapsed));
@@ -509,12 +555,14 @@ window.Classpage = (() => {
       else previous();
     }
     function wheel(event) {
+      if (ink.enabled || ink.tools.contains(event.target)) return;
       const delta = slideWheelDelta(event);
       if (!delta) return;
       event.preventDefault();
       navigateByWheel(delta);
     }
     function componentWheel(event) {
+      if (ink.enabled) return;
       const data = event.data;
       if (data?.type !== "studio-wheel" || !Number.isFinite(data.delta) || !data.delta)
         return;
@@ -523,17 +571,28 @@ window.Classpage = (() => {
         navigateByWheel(data.delta);
     }
     const click = (e) => {
+      if (ink.enabled) return;
       if (!e.target.closest("audio,video,button,.speaker-notes")) next();
     };
     stage.addEventListener("click", click);
+    const beforeUnload = e => {
+      if (ink.dirty) { e.preventDefault(); e.returnValue = ""; }
+    };
+    if (!window.chrome?.webview) window.addEventListener("beforeunload",beforeUnload);
     stage.addEventListener("wheel", wheel, { passive: false });
     controls.addEventListener("wheel", wheel, { passive: false });
     window.addEventListener("message", componentWheel);
     document.addEventListener("keydown", key);
-    const ro = new ResizeObserver(() => fit(canvas, stage, deck));
+    const ro = new ResizeObserver(() => {
+      const before = canvas.style.transform;
+      const scale = fit(canvas, stage, deck);
+      if (before !== canvas.style.transform) finishTransition();
+      ink.resize(scale);
+    });
     ro.observe(stage);
     draw(true);
-    return () => {
+    const dispose = () => {
+      ink.end();
       cancel();
       ro.disconnect();
       transitionAnimation?.cancel();
@@ -543,10 +602,52 @@ window.Classpage = (() => {
       stage.removeEventListener("wheel", wheel);
       controls.removeEventListener("wheel", wheel);
       window.removeEventListener("message", componentWheel);
+      window.removeEventListener("beforeunload",beforeUnload);
       controls.classList.remove("controls-collapsed");
       stage.replaceChildren();
       controls.replaceChildren();
     };
+    dispose.requestExit = requestExit;
+    return dispose;
   }
-  return { styleCanvas, mount, renderObject, groups, animate, fit, play };
+  function playOffline() {
+    const data = document.querySelector("#classpage-data"), pack = JSON.parse(data.textContent);
+    const stage = document.querySelector("#stage"), controls = document.querySelector("#controls");
+    document.title = pack.deck.title;
+    let dispose;
+    function start() {
+      dispose = play(pack.deck, id=>pack.assets[id],stage,controls,{
+        inkQuestion:"保存笔迹并下载一份带批注的 HTML 课件吗？",
+        saveInk(edits) {
+          const updated = {...pack, deck:structuredClone(pack.deck)};
+          for (const edit of edits) {
+            const parent = edit.path.slice(0,-1).reduce((o,k)=>o[k],updated.deck);
+            const key = edit.path.at(-1);
+            if (edit.remove) delete parent[key];
+            else parent[key] = edit.value;
+          }
+          const doc = document.documentElement.cloneNode(true);
+          for (const selector of ["#stage","#controls"]) {
+            const node = doc.querySelector(selector);
+            node.replaceChildren(); node.removeAttribute("class");
+          }
+          doc.querySelectorAll("dialog.ink-exit").forEach(el=>el.remove());
+          const payload = JSON.stringify(updated).replace(/</g,"\\u003c");
+          doc.querySelector("#classpage-data").textContent = payload;
+          const url = URL.createObjectURL(new Blob(["<!doctype html>",doc.outerHTML],{type:"text/html;charset=utf-8"}));
+          const a = document.createElement("a");
+          a.href = url; a.download = (document.title || "课件") + "-批注.html"; a.click();
+          setTimeout(()=>URL.revokeObjectURL(url),60000);
+          pack.deck = updated.deck;
+        },
+        close() {
+          dispose(); dispose = null;
+          const again = el("button"); again.textContent = "重新放映"; again.onclick = start;
+          controls.append(again);
+        },
+      });
+    }
+    start();
+  }
+  return { styleCanvas, mount, renderObject, groups, animate, fit, play, playOffline };
 })();

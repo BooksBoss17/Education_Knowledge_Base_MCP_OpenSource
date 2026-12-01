@@ -1,4 +1,4 @@
-"""Education MCP adapter. Studio imports and its document store live in an isolated worker."""
+"""Education MCP adapter. Keye imports and its document store live in an isolated worker."""
 from contextvars import ContextVar
 import json
 from pathlib import Path
@@ -31,7 +31,7 @@ def call(service, name, args):
                 except subprocess.TimeoutExpired:
                     request = None
             if child.returncode:
-                raise RuntimeError("课页 Studio 后端异常退出 (%s)" % child.returncode)
+                raise RuntimeError("可页 后端异常退出 (%s)" % child.returncode)
             return json.loads(output)
         finally:
             if child.poll() is None:
@@ -40,7 +40,7 @@ def call(service, name, args):
 
 
 class Receivers:
-    """Only long Studio receives leave the serial request loop."""
+    """Only long Keye receives leave the serial request loop."""
     def __init__(self):
         self.jobs = {}
         self.lock = threading.Lock()

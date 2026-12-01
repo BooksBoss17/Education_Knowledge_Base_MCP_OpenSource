@@ -10,6 +10,7 @@ from motion import CATALOG
 
 FORMAT = "classpage/1"
 TYPES = {
+    "ink",
     "text",
     "rect",
     "ellipse",
@@ -135,6 +136,24 @@ def validate(deck):
         items = ordered(slide, "elements")
         check(len(items) <= 5000, "页面对象过多")
         for obj in items.values():
+            if obj.get("type") == "ink":
+                ink = obj.get("ink")
+                check(isinstance(ink, dict), "笔迹数据无效")
+                view = ink.get("view")
+                check(isinstance(view, list) and len(view) == 4 and
+                      all(number(n, -1e7, 1e7) for n in view) and min(view[2:]) >= 0.01, "笔迹坐标范围无效")
+                masks = ink.get("masks")
+                check(isinstance(masks, list), "笔迹擦除数据无效")
+                for line in [ink, *masks]:
+                    check(isinstance(line, dict), "笔迹线条无效")
+                    points = line.get("points")
+                    check(isinstance(points, list) and points and all(
+                        isinstance(p, dict) and all(number(p.get(k), -1e7, 1e7) for k in ("x","y"))
+                        for p in points), "笔迹采样无效")
+                for mask in masks:
+                    matrix = mask.get("matrix")
+                    check(number(mask.get("width"), 0.01, 1e5) and isinstance(matrix, list) and len(matrix) == 6
+                          and all(number(n, -1e14, 1e14) for n in matrix), "笔迹擦除变换无效")
             if obj.get("type") == "component":
                 check(string(obj.get("html"), 2_000_000), "互动组件需要 HTML 源码")
                 params, actions = obj.get("parameters", {}), obj.get("actions", [])

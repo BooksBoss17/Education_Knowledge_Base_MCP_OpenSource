@@ -69,7 +69,7 @@ async function run() {
   if(input.action!=="notify")throw Error("action");
   if(r.thread.status.type!=="idle")return "busy";
   submitted=true;
-  await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:"课页 Studio：你绑定的对话框有一条新留言。请使用本聊天已有的凭据调用 studio_session_receive、确认并处理；如反馈已完成，无需重复编辑。",text_elements:[]}]});
+  await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:"可页：你绑定的对话框有一条新留言。请使用本聊天已有的凭据调用 studio_session_receive、确认并处理；如反馈已完成，无需重复编辑。",text_elements:[]}]});
   return "sent";
 }
 let done=false;

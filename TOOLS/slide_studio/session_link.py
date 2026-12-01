@@ -1,4 +1,4 @@
-"""Single-use pairing and durable, directed feedback for a Studio conversation dock."""
+"""Single-use pairing and durable, directed feedback for a Keye conversation dock."""
 import hashlib
 import json
 import math

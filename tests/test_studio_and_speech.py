@@ -47,6 +47,13 @@ def test_studio_public_stdio(tmp_path):
             exported = workspace/"Public Studio Test.html"
             assert exported.is_file()
             assert call("studio_import", path=str(exported))["id"]
+            # Same offline format, opened via the Keye presentation extension.
+            slide_file = exported.with_suffix(".htmlppt")
+            slide_file.write_bytes(exported.read_bytes())
+            imported = call("studio_import", path=str(slide_file))["id"]
+            assert call("studio_inspect", id=imported)
+            assert "ink-exit" in exported.read_text("utf8")
+
         finally:
             proc.stdin.close()
             assert proc.wait(timeout=30) == 0
