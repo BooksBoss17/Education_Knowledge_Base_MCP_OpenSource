@@ -172,10 +172,23 @@ def dispatch(db, req):
 @contextmanager
 def journal(path):
     """Open once per coordinating process; commit each decision before returning it."""
-    with closing(sqlite3.connect(path, timeout=10)) as db:
+    with closing(sqlite3.connect(path, timeout=0)) as db:
         db.row_factory = sqlite3.Row
-        if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
-            db.execute("PRAGMA journal_mode=WAL")
+        # Busy handling applies only before opening the dispatch transaction.
+        deadline = time.monotonic() + 10
+        delay = .005
+        while True:
+            try:
+                if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    db.execute("PRAGMA journal_mode=WAL").fetchone()
+                break
+            except sqlite3.OperationalError as exc:
+                remaining = deadline - time.monotonic()
+                if (getattr(exc, "sqlite_errorcode", 0) & 255) != sqlite3.SQLITE_BUSY or remaining <= 0:
+                    raise
+                time.sleep(min(delay, remaining))
+                delay = min(.05, delay * 2)
+        db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA synchronous=FULL")
         db.executescript(SCHEMA)
         yield db

@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.15.6",
+  "release_id": "mcp-v0.15.7",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
@@ -33,10 +33,10 @@
     "SKILLS/lesson-plan-import/references/FORMAT.md": "57849afbbc7b745e801d41b787a4d203f43bc92c72cc59f21e37e39528082a85",
     "SKILLS/lesson-plan-import/scripts/import_lesson.py": "33d511871903a7b1df2696e7740049f6d3e8b8aaa33916690f6ed5eacf2956be",
     "SKILLS/lesson-plan-import/scripts/lesson_docx.py": "b3ee5685bbac5da4eb7c74530e087c98f5040a5782362f44e6d123053bae848f",
-    "SKILLS/education-import-orchestrator/scripts/dispatch_attempt.py": "d681ac0a0a2a6a698e58d8d7e467839831e232f060252b87d27c17b63f125230",
+    "SKILLS/education-import-orchestrator/scripts/dispatch_attempt.py": "4d6a0fd98053561bb5649053b21cc5bb28f0da664c4bf46aa6fa90391e613c05",
     "SKILLS/education-import-orchestrator/references/dispatch.md": "b9fba99afab5b491917f0ce5bf66d6fa39cc9c97e58329b764c19944858588c5"
   },
-  "bundle_version": "0.15.6",
+  "bundle_version": "0.15.7",
   "tool_manifests": {
     "TOOLS/slide_studio/RELEASE_MANIFEST.json": "c445b5e74f4cb8d9c9887e656bd3074e8e452536da6364e97cbc14a208685052"
   }

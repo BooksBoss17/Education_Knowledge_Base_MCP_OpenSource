@@ -1,8 +1,10 @@
 import importlib.util
+import sqlite3
 import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +30,28 @@ class DispatchTest(unittest.TestCase):
 
     def call(self, op, **changes):
         return helper.handle(self.path, {**self.fields, **changes, "op": op})
+
+    def test_busy_on_first_wal_switch(self):
+        switches = []
+        class FirstSwitchBusy(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if sql == "PRAGMA journal_mode=WAL":
+                    switches.append(sql)
+                    if len(switches) == 1:
+                        error = sqlite3.OperationalError("database is locked")
+                        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                        raise error
+                return super().execute(sql, *args)
+
+        connect = sqlite3.connect
+        with patch.object(helper.sqlite3, "connect", side_effect=lambda *a, **kw:
+                          connect(*a, **kw, factory=FirstSwitchBusy)):
+            with helper.journal(self.path) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 10000)
+                token = helper.handle(db, {**self.fields, "op": "intent"})["token"]
+        self.assertEqual(len(switches), 2)
+        self.assertEqual(self.call("intent")["token"], token)
 
     def start(self):
         token = self.call("intent")["token"]
