@@ -22,21 +22,38 @@ class PackageReader(HTMLParser):
     def __init__(self):
         super().__init__()
         self.in_data = False
+        self.has_package = False
+        self.has_markup = False
+        self.in_title = False
+        self.title = ""
+        self.numbered_image = False
+        self.templates = 0
         self.text = []
         self.articles = []
         self.part = ""
         self.article = False
 
     def handle_starttag(self, tag, attrs):
+        self.has_markup = True
+        if tag == "template":
+            self.templates += 1
+        if tag == "title" and not self.title:
+            self.in_title = True
+        if tag == "img" and re.fullmatch(r"(?:\./)?images/[0-9]{3,}\.png",dict(attrs).get("src") or "",re.I):
+            self.numbered_image = True
         if tag == "script" and dict(attrs).get("id") == "classpage-data":
+            self.has_package = True
             self.in_data = True
         if tag == "article":
             self.article = True
             self.articles.append({"h2": "", "pre": ""})
         elif self.article and tag in {"h2", "pre"}:
+            self.articles[-1]["has_"+tag] = True
             self.part = tag
 
     def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
         if tag == "script":
             self.in_data = False
         if tag == "article":
@@ -45,6 +62,8 @@ class PackageReader(HTMLParser):
             self.part = ""
 
     def handle_data(self, text):
+        if self.in_title:
+            self.title = (self.title + text)[:500]
         if self.in_data:
             self.text.append(text)
         if self.article and self.part:
@@ -59,17 +78,27 @@ def source_fingerprint(name, digests):
 def read_html(store, html, name, images=None, *, reopen=False):
     p = PackageReader()
     p.feed(html)
+    p.close()
+    legacy = bool(p.articles and all(a.get("has_h2") and a.get("has_pre") for a in p.articles))
+    if isinstance(images, Path):
+        legacy = legacy and (p.numbered_image or p.templates == len(p.articles))
+        images = {f"{n:03}.png": (images / f"{n:03}.png").read_bytes()
+                  for n in range(1,len(p.articles)+1) if (images / f"{n:03}.png").is_file()} if legacy and not p.has_package else None
+    if legacy and (p.numbered_image or images) and not p.has_package:
+        check(images and all(f"{n:03}.png" in images for n in range(1,len(p.articles)+1)),
+              "旧版幻灯片缺少页图，请打开包含 images 的完整目录")
+    legacy = legacy and bool(images)
     fingerprint = None
     if reopen:
         digests = [hashlib.sha256(html.encode("utf8")).hexdigest()]
-        if not p.text and images:
+        if not p.has_package and legacy:
             for n in range(1, len(p.articles) + 1):
                 digests.append(hashlib.sha256(images[f"{n:03}.png"]).hexdigest())
         fingerprint = source_fingerprint(name, digests)
         existing = store.source_deck(fingerprint)
         if existing:
             return existing
-    if p.text:
+    if p.has_package:
         pack = json.loads("".join(p.text))
         d = pack["deck"]
         validate(d)
@@ -80,7 +109,14 @@ def read_html(store, html, name, images=None, *, reopen=False):
             check(hashlib.sha256(data).hexdigest() == key, "素材校验失败")
             store.asset(head[5:-7], data)
         return store.create(d, fingerprint)
-    check(p.articles and images, "旧版课件需提供包含 images 的完整目录")
+    if not legacy:
+        check(Path(name).suffix.lower() == ".html" and p.has_markup, "请选择 HTML 网页或有效的可页幻灯片")
+        d = blank(Path(name).stem[:160] or "网页")
+        d.update(width=1280,height=800)
+        page = d["slides"]["p1"]
+        page.update(title=p.title.strip() or d["title"], transition="none",
+                    webPage=store.asset("application/octet-stream",html.encode("utf8")))
+        return store.create(d,fingerprint)
     d = blank(Path(name).stem)
     d["slides"] = {}
     d["order"] = []
@@ -322,11 +358,16 @@ def import_ppt(store, source, *, reopen=False):
 
 
 def offline(store, key, *, deck=None):
-    ui = ROOT / "ui"
     pack = store.portable(key)
     if deck is not None:
-        check(asset_ids(deck).issubset(pack["assets"]), "批注引用了课件中不存在的素材")
+        check(asset_ids(deck).issubset(pack["assets"]), "批注引用了幻灯片中不存在的素材")
         pack["deck"] = deck
+    return offline_pack(pack)
+
+
+def offline_pack(pack, copy_id=None):
+    ui = ROOT / "ui"
+    marker = f"<meta name='keye-copy' content='{copy_id}'>" if copy_id else ""
     data = (
         json.dumps(pack, ensure_ascii=True, separators=(",", ":"))
         .replace("<", "\\u003c")
@@ -334,8 +375,8 @@ def offline(store, key, *, deck=None):
         .replace("&", "\\u0026")
     )
     return (
-        "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>课件</title>"
-        + "<style>"
+        "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>幻灯片</title>"
+        + marker + "<style>"
         + (ui / "player.css").read_text("utf8")
         + "</style><main id='stage'></main><nav id='controls'></nav>"
         + "<script type='application/json' id='classpage-data'>"
@@ -346,10 +387,16 @@ def offline(store, key, *, deck=None):
     )
 
 
+def export_suffix(args):
+    format_name = args.get("format", "html")
+    check(format_name in ("html", "htmlppt"), "请选择 html 或 htmlppt 导出格式")
+    return "." + format_name
+
+
 def filename(title, suffix=".html"):
     result = (
         re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip().rstrip(". ")[:140]
-        or "课件"
+        or "幻灯片"
     )
     if result.split(".")[0].upper() in {
         "CON",

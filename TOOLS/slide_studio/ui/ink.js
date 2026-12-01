@@ -52,7 +52,7 @@ function createPresenterInk(deck, finishTransition) {
   const ctx = layer.getContext("2d");
   const pages = new Map();
   const touched = new Set();
-  let parentCanvas;
+  let parentCanvas, logicalHeight = deck.height;
   let page, mode = "", color = "#ff5555", width = 4, active = null, frame = 0;
   let eraseMode = "pixel", eraseWidth = 20;
   const ring = document.createElement("div");
@@ -123,7 +123,7 @@ function createPresenterInk(deck, finishTransition) {
     sweep.moveTo(points[0].x, points[0].y);
     for (const p of points) sweep.lineTo(p.x, p.y);
     const masks = [], hits = new Set();
-    const sx = layer.width / deck.width, sy = layer.height / deck.height;
+    const sx = layer.width / deck.width, sy = layer.height / logicalHeight;
     for (let i = strokes.length - 1; i >= 0; i--) {
       const stroke = strokes[i];
       stroke.bounds ??= bounds(stroke.points, stroke.width / 2);
@@ -191,10 +191,11 @@ function createPresenterInk(deck, finishTransition) {
   }
 
   function resize(scale, changedPage = false) {
+    logicalHeight = parentCanvas?.classList.contains("adaptive-web-page") ? parseFloat(parentCanvas.style.height) : deck.height;
     // Bound the GPU surface, including very large decks and high-DPI projectors.
-    const ratio = Math.min(scale * window.devicePixelRatio, 4096 / Math.max(deck.width, deck.height));
+    const ratio = Math.min(scale * window.devicePixelRatio, 4096 / Math.max(deck.width, logicalHeight));
     const w = Math.max(1, Math.round(deck.width * ratio));
-    const h = Math.max(1, Math.round(deck.height * ratio));
+    const h = Math.max(1, Math.round(logicalHeight * ratio));
     layer.hidden = !mode && !pages.has(page);
     if (!changedPage && w === surfaceWidth && h === surfaceHeight) return;
     end();
@@ -206,8 +207,8 @@ function createPresenterInk(deck, finishTransition) {
   function repaint() {
     if (layer.width !== surfaceWidth) layer.width = surfaceWidth;
     if (layer.height !== surfaceHeight) layer.height = surfaceHeight;
-    ctx.setTransform(layer.width / deck.width, 0, 0, layer.height / deck.height, 0, 0);
-    ctx.clearRect(0, 0, deck.width, deck.height);
+    ctx.setTransform(layer.width / deck.width, 0, 0, layer.height / logicalHeight, 0, 0);
+    ctx.clearRect(0, 0, deck.width, logicalHeight);
     const saved = [];
     for (const stroke of pages.get(page) || []) {
       if (stroke.obj) {
@@ -269,7 +270,7 @@ function createPresenterInk(deck, finishTransition) {
     const { rect, stroke } = active;
     const scale = rect.width / deck.width;
     const x = (e.clientX - rect.left) / scale;
-    const y = (e.clientY - rect.top) * deck.height / rect.height;
+    const y = (e.clientY - rect.top) * logicalHeight / rect.height;
     if (active.sweep) {
       const prev = active.sweep.at(-1);
       if (prev.x !== x || prev.y !== y) active.sweep.push({x, y});
@@ -300,7 +301,7 @@ function createPresenterInk(deck, finishTransition) {
     if (erase && !pages.has(page)) return;
     const first = {
       x: (e.clientX - rect.left) * deck.width / rect.width,
-      y: (e.clientY - rect.top) * deck.height / rect.height,
+      y: (e.clientY - rect.top) * logicalHeight / rect.height,
     };
     active = { id: e.pointerId, touch: e.pointerType === "touch", rect, time: e.timeStamp, painted: 0 };
     if (erase && eraseMode === "stroke") active.sweep = [first];
@@ -520,5 +521,6 @@ function createPresenterInk(deck, finishTransition) {
   }
   select("");
   return { tools, mount, resize, end, edits, get dirty() { return touched.size > 0; }, get enabled() { return !!mode; },
+    deactivate() { select(""); },
     closeSettings() { panel.hidden = true; updateSettingsButton(); } };
 }

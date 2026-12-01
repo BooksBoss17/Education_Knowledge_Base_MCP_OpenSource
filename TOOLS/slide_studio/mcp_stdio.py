@@ -47,7 +47,7 @@ TOOLS = {
     ),
     "create": ("Start an empty presentation.", props({"title": STR}, ["title"])),
     "import": (
-        "Import a user-provided local WPS PPT/PPTX or exported HTML package into the editor.",
+        "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
         props({"path": STR}, ["path"]),
     ),
     "feedback": (
@@ -59,8 +59,8 @@ TOOLS = {
         props({"id": STR, "command": {"type": "object"}}, ["id", "command"]),
     ),
     "export": (
-        "Export offline HTML under the deck title to an existing directory.",
-        props({"id": STR, "directory": STR}, ["id", "directory"]),
+        "Export a self-contained presentation under its title to an existing directory. format defaults to html for browsers; choose htmlppt for the Keye file association. Existing files with different content are protected.",
+        props({"id": STR, "directory": STR, "format": {"type":"string","enum":["html","htmlppt"]}}, ["id", "directory"]),
     ),
     "package": (
         "Export a ZIP for the knowledge base with named HTML and per-slide reference images.",
@@ -145,7 +145,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.4.0"}}
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.5.0"}}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":

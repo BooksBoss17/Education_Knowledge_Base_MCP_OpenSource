@@ -10,10 +10,35 @@ from pathlib import Path
 
 from deck import Conflict, apply_edits, asset_ids, check, uid, validate
 import session_link
+from equations import normalize, normalize_object
 
 
 def dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def edit_label(row):
+    path = json.loads(row["path"])
+    second = json.loads(row["second_path"] or "[]")
+    prop = path[-1]
+    if path == ["title"] or (path[:1] == ["slides"] and len(path) == 3 and prop == "title"):
+        return "重命名幻灯片" if len(path) == 1 else "修改页标题"
+    if path == ["order"]:
+        return "调整页面顺序"
+    if path[0] == "slides" and len(path) == 2:
+        return "删除页面" if row["removed"] else ("添加页面" if second == ["order"] else "修改页面")
+    if len(path) == 4 and path[2] == "elements":
+        if row["removed"]:
+            return "删除对象"
+        inserted = second == path[:2]+["order"]
+        return "插入对象" if inserted else "编辑对象"
+    return {"order":"调整图层顺序", "steps":"修改动画", "notes":"修改演讲备注",
+            "x":"移动对象","y":"移动对象","w":"调整对象大小","h":"调整对象大小",
+            "text":"修改对象内容","size":"调整字号或粗细","name":"重命名对象",
+            "rotation":"旋转对象","background":"修改页面背景","fill":"修改填充",
+            "color":"修改颜色","font":"修改字体","bold":"修改字重","align":"调整对齐",
+            "group":"修改组合","transition":"修改页面切换","transitionDuration":"调整切换时长",
+            "accent":"修改主题色","ink":"修改笔迹"}.get(prop, "编辑幻灯片")
 
 
 class Store:
@@ -31,6 +56,52 @@ class Store:
             CREATE TABLE IF NOT EXISTS workspace_options(name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE, opened_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_sources(fingerprint TEXT PRIMARY KEY, deck TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                digest TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS working_file_deleted AFTER DELETE ON decks BEGIN
+                DELETE FROM working_files WHERE deck=OLD.id;
+            END;
+            CREATE TABLE IF NOT EXISTS file_changes(seq INTEGER PRIMARY KEY, title TEXT NOT NULL,
+                action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+                stamp INTEGER NOT NULL DEFAULT (CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)));
+            CREATE TRIGGER IF NOT EXISTS file_changes_limit AFTER INSERT ON file_changes BEGIN
+                DELETE FROM file_changes WHERE seq<=NEW.seq-100;
+            END;
+            CREATE TRIGGER IF NOT EXISTS file_changes_new AFTER INSERT ON versions WHEN NEW.revision=0 BEGIN
+                INSERT INTO file_changes(title,action) VALUES(json_extract(NEW.body,'$.title'),
+                    CASE NEW.actor WHEN '新建' THEN '新建' WHEN '复制副本' THEN '复制副本'
+                                   WHEN '内置示例' THEN '添加示例' ELSE '加入幻灯片库' END);
+            END;
+            CREATE TRIGGER IF NOT EXISTS file_changes_edit AFTER UPDATE OF revision ON decks
+                WHEN NEW.revision!=OLD.revision BEGIN
+                INSERT INTO file_changes(title,action,detail)
+                SELECT json_extract(v.body,'$.title'),
+                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN '重命名' ELSE '保存修改' END,
+                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN json_extract(p.body,'$.title') ELSE '' END
+                FROM versions v JOIN versions p ON p.deck=v.deck
+                WHERE v.deck=NEW.id AND v.revision=NEW.revision AND p.revision=OLD.revision AND v.body!=p.body;
+            END;
+            CREATE TABLE IF NOT EXISTS disk_locations(deck TEXT PRIMARY KEY, path TEXT NOT NULL, label TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS disk_location_deleted AFTER DELETE ON decks BEGIN
+                DELETE FROM disk_locations WHERE deck=OLD.id;
+            END;
+            CREATE TABLE IF NOT EXISTS deck_listing(deck TEXT PRIMARY KEY, created_ms INTEGER, modified_ms INTEGER,
+                                                   hidden INTEGER NOT NULL DEFAULT 0);
+            CREATE TRIGGER IF NOT EXISTS listing_created AFTER INSERT ON decks BEGIN
+                INSERT OR REPLACE INTO deck_listing(deck,created_ms,modified_ms)
+                VALUES(NEW.id,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER),
+                              CAST((julianday('now')-2440587.5)*86400000 AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS listing_modified AFTER UPDATE OF revision ON decks
+            WHEN NEW.revision != OLD.revision BEGIN
+                INSERT INTO deck_listing(deck,modified_ms)
+                VALUES(NEW.id,CAST((julianday('now')-2440587.5)*86400000 AS INTEGER))
+                ON CONFLICT(deck) DO UPDATE SET modified_ms=excluded.modified_ms;
+            END;
+            CREATE TRIGGER IF NOT EXISTS listing_deleted AFTER DELETE ON decks BEGIN
+                DELETE FROM deck_listing WHERE deck=OLD.id;
+            END;
             """)
             db.executescript(session_link.SCHEMA)
 
@@ -52,7 +123,7 @@ class Store:
                     k in options and type(v) is bool for k, v in changes.items()
                 ), "无效的工作区显示设置")
                 db.executemany("INSERT OR REPLACE INTO workspace_options VALUES (?,?)", changes.items())
-            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options"):
+            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options WHERE name IN ('grid','compact')"):
                 if name in options:
                     options[name] = bool(enabled)
         return options
@@ -61,6 +132,7 @@ class Store:
         check(
             mime
             in {
+                "application/octet-stream",
                 "image/png",
                 "image/jpeg",
                 "image/webp",
@@ -94,9 +166,27 @@ class Store:
             row = db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
             return row["deck"] if row else None
 
-    def create(self, deck, fingerprint=None):
-        validate(deck)
+    @staticmethod
+    def insert_deck(db, deck, actor):
+        normalize(deck)
         key = uid()
+        db.execute("INSERT INTO decks VALUES(?,0,'[]','[]')", (key,))
+        db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(deck), actor))
+        return key
+
+    def initialize_home(self, example_factory):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if (not db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() and
+                    not db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone()):
+                deck = example_factory()
+                validate(deck)
+                self.verify_assets(db, deck)
+                self.insert_deck(db, deck, "内置示例")
+            db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)")
+
+    def create(self, deck, fingerprint=None, *, actor="导入"):
+        validate(deck)
         with self.db() as db:
             if fingerprint:
                 db.execute("BEGIN IMMEDIATE")
@@ -104,10 +194,7 @@ class Store:
                 if existing:
                     return existing["deck"]
             self.verify_assets(db, deck)
-            db.execute("INSERT INTO decks VALUES(?,0,'[]','[]')", (key,))
-            db.execute(
-                "INSERT INTO versions VALUES(?,0,?,?)", (key, dump(deck), "导入")
-            )
+            key = self.insert_deck(db, deck, actor)
             if fingerprint:
                 db.execute("INSERT INTO opened_sources VALUES(?,?)", (fingerprint, key))
         return key
@@ -124,11 +211,175 @@ class Store:
         with self.db() as db:
             return [dict(row) for row in db.execute("""
                 SELECT d.id, d.revision, json_extract(v.body,'$.title') AS title,
-                       json_array_length(v.body,'$.order') AS pages, h.opened_ms
+                       json_array_length(v.body,'$.order') AS pages, h.opened_ms,
+                       d.rowid AS created_order, v.rowid AS modified_order,
+                       m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden, s.path AS source_path
                   FROM decks d JOIN versions v ON v.deck=d.id AND v.revision=d.revision
                   LEFT JOIN opened_decks h ON h.deck=d.id
+                  LEFT JOIN deck_listing m ON m.deck=d.id
+                  LEFT JOIN source_locations s ON s.deck=d.id
                  ORDER BY h.seq DESC, d.rowid DESC
             """)]
+
+    def remember_source(self, key, path):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?",
+                       (str(path), key))
+
+    def home_sort(self, value=None):
+        modes = ("opened", "name", "modified", "created")
+        with self.db() as db:
+            if value is not None:
+                check(value in modes, "未知的排序方式")
+                db.execute("INSERT OR REPLACE INTO workspace_options VALUES ('home_sort',?)", (modes.index(value),))
+            row = db.execute("SELECT enabled FROM workspace_options WHERE name='home_sort'").fetchone()
+            return {"sort": modes[row[0]] if row and row[0] in range(len(modes)) else modes[0]}
+
+    def remember_disk_file(self, key, file, label):
+        path = Path(file)
+        check(path.is_absolute() and path.suffix.lower() in {".ppt", ".pptx", ".html", ".htmlppt"} and
+              path.is_file(), "找不到所选的幻灯片文件")
+        with self.db() as db:
+            check(db.execute("INSERT OR REPLACE INTO disk_locations SELECT id,?,? FROM decks WHERE id=?",
+                             (str(path),label,key)).rowcount, "幻灯片不存在")
+            if label == "导出文件":
+                self.log_change(db, key, "导出", str(path))
+
+    @staticmethod
+    def log_change(db, key, action, detail=""):
+        db.execute("""INSERT INTO file_changes(title,action,detail)
+            SELECT json_extract(v.body,'$.title'),?,? FROM decks d JOIN versions v
+            ON v.deck=d.id AND v.revision=d.revision WHERE d.id=?""",(action,detail,key))
+
+    def file_changes(self):
+        with self.db() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM file_changes ORDER BY seq DESC LIMIT 100")]
+
+    def relink_file(self, key, file):
+        from recycle import verify_source
+        path = Path(file)
+        with self.db() as db:
+            fingerprints = {r[0] for r in db.execute("SELECT fingerprint FROM opened_sources WHERE deck=?", (key,))}
+        check(fingerprints, "没有可核验的导入记录，请将库内幻灯片另存为文件")
+        verify_source(path, fingerprints)
+        self.remember_disk_file(key,path,"已核验文件")
+
+    def file_location(self, key):
+        with self.db() as db:
+            row = db.execute("""SELECT s.path AS source,f.path AS file,f.label,
+                EXISTS(SELECT 1 FROM opened_sources WHERE deck=d.id) AS imported
+                FROM decks d LEFT JOIN source_locations s ON s.deck=d.id
+                LEFT JOIN disk_locations f ON f.deck=d.id WHERE d.id=?""",(key,)).fetchone()
+        check(row, "幻灯片不存在")
+        for file,label in [(row["source"],"原文件"),(row["file"],row["label"])]:
+            if file and Path(file).is_file():
+                return {"path":file,"label":label}
+        return {"path":None,"missing":row["source"] or row["file"],"imported":bool(row["imported"])}
+
+    def duplicate(self, key, request):
+        check(isinstance(request, str) and 0 < len(request) <= 100, "缺少请求 ID")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            seen = db.execute("SELECT payload,response FROM requests WHERE deck=? AND id=?", (key, request)).fetchone()
+            if seen:
+                check(seen["payload"] == "duplicate", "请求 ID 已用于其他操作")
+                return json.loads(seen["response"])
+            row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
+            check(row, "幻灯片不存在")
+            deck = self.version(db, key, row["revision"])
+            titles = {r[0] for r in db.execute("""SELECT json_extract(v.body,'$.title') FROM decks d
+                JOIN versions v ON v.deck=d.id AND v.revision=d.revision""")}
+            n = 1
+            while True:
+                suffix = " - 副本" if n == 1 else f" - 副本 ({n})"
+                title = deck["title"][:160-len(suffix)] + suffix
+                if title not in titles:
+                    break
+                n += 1
+            deck["title"] = title
+            new = self.insert_deck(db, deck, "复制副本")
+            result = {"id": new, "title": title}
+            db.execute("INSERT INTO requests VALUES (?,?,?,?)", (key, request, "duplicate", dump(result)))
+            return result
+
+    def delete(self, key, base):
+        # Previously released clients confirmed library-only deletion.
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._delete_record(db, key, base)
+
+    @staticmethod
+    def _delete_record(db, key, base):
+        row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
+        if not row:
+            return
+        if row["revision"] != base:
+            raise Conflict("幻灯片已更新，请重新确认删除")
+        Store.log_change(db,key,"从库中删除")
+        db.execute("DELETE FROM session_messages WHERE link IN (SELECT id FROM session_links WHERE deck=?)", (key,))
+        for table in ("session_links", "feedback", "requests", "opened_decks", "opened_sources",
+                      "source_locations", "versions"):
+            db.execute(f"DELETE FROM {table} WHERE deck=?", (key,))
+        db.execute("DELETE FROM decks WHERE id=?", (key,))
+
+    def delete_files(self, items):
+        from recycle import verify_source, recycle_file
+        prepared = []
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item in items:
+                key = item["id"]
+                row = db.execute("""SELECT d.revision,s.path FROM decks d LEFT JOIN source_locations s ON s.deck=d.id
+                                    WHERE d.id=?""", (key,)).fetchone()
+                if not row:
+                    continue
+                if row["revision"] != item["base"] or row["path"] != item["source_path"]:
+                    raise Conflict("幻灯片或原文件位置已变化，请刷新后重新确认")
+                path = Path(row["path"]) if row["path"] else None
+                stamp = None
+                if path:
+                    try:
+                        stamp = path.stat()
+                    except FileNotFoundError:
+                        pass
+                    if stamp is not None:
+                        fingerprints = {r[0] for r in db.execute("SELECT fingerprint FROM opened_sources WHERE deck=?", (key,))}
+                        verify_source(path, fingerprints)
+                prepared.append((key,item["base"],path,stamp))
+            # All conflicts and fingerprints have been checked before touching a source.
+            # On a shell error commit only preceding successful entries; the rest can be retried.
+            recycled = set()
+            for index,(key,base,path,stamp) in enumerate(prepared):
+                if path and path not in recycled:
+                    try:
+                        current = path.stat() if path.exists() else None
+                        if ((current is None) != (stamp is None) or current and
+                                (current.st_ino,current.st_size,current.st_mtime_ns) != (stamp.st_ino,stamp.st_size,stamp.st_mtime_ns)):
+                            raise ValueError("待删除的原文件已变化：" + str(path))
+                        if current:
+                            recycle_file(path)
+                            recycled.add(path)
+                            self.log_change(db,key,"移入回收站",str(path))
+                    except (OSError, ValueError) as error:
+                        db.commit()
+                        raise ValueError(f"已处理 {index} 份，其余保留。{error}") from error
+                self._delete_record(db, key, base)
+
+    def manage_items(self, action, items):
+        check(action in ("delete", "hide", "show") and isinstance(items, list) and items, "请选择幻灯片")
+        if action == "delete":
+            return self.delete_files(items)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item in items:
+                key = item["id"]
+                row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
+                if not row:
+                    raise Conflict("幻灯片已删除，请刷新列表")
+                if db.execute("""INSERT INTO deck_listing(deck,hidden) VALUES (?,?)
+                    ON CONFLICT(deck) DO UPDATE SET hidden=excluded.hidden WHERE hidden!=excluded.hidden""",
+                              (key, action=="hide")).rowcount:
+                    self.log_change(db,key,"隐藏" if action=="hide" else "恢复显示")
 
     def cover(self, key):
         with self.db() as db:
@@ -138,9 +389,10 @@ class Store:
                   JOIN json_each(v.body,'$.slides') s ON s.key=json_extract(v.body,'$.order[0]')
                  WHERE d.id=?
             """, (key,)).fetchone()
-        check(row, "课件不存在")
+        check(row, "幻灯片不存在")
         page = json.loads(row["page"])
         for obj in page["elements"].values():
+            normalize_object(obj)
             for field in ("html", "actions", "parameters"):
                 obj.pop(field, None)
             if obj["type"] in {"audio", "video"}:
@@ -148,7 +400,7 @@ class Store:
                 obj.update(type="image" if poster else "text", asset=poster or "", text=obj["name"])
                 obj.pop("original", None)
         return {"width": row["width"], "height": row["height"], "page": {
-            k: page[k] for k in ("elements", "order", "background", "backdrop") if k in page
+            k: page[k] for k in ("elements", "order", "background", "backdrop", "webPage","title") if k in page
         }}
 
     @staticmethod
@@ -156,22 +408,22 @@ class Store:
         row = db.execute(
             "SELECT body FROM versions WHERE deck=? AND revision=?", (key, revision)
         ).fetchone()
-        check(row, "未找到课件版本")
-        return json.loads(row[0])
+        check(row, "未找到幻灯片版本")
+        return normalize(json.loads(row[0]))
 
-    def state(self, key, *, opened=False):
+    def state(self, key, *, opened=False, since=0):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE" if opened else "BEGIN")
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
-            check(meta, "课件不存在")
+            check(meta, "幻灯片不存在")
             if opened:
                 db.execute("INSERT OR REPLACE INTO opened_decks(deck,opened_ms) VALUES(?,?)",
                            (key, time.time_ns() // 1_000_000))
             return {
                 "id": key,
                 "revision": meta["revision"],
-                "canUndo": bool(json.loads(meta["undo"])),
-                "canRedo": bool(json.loads(meta["redo"])),
+                "canUndo": any(pair[1] > since for pair in json.loads(meta["undo"])),
+                "canRedo": self._can_redo(json.loads(meta["redo"]), since),
                 "deck": self.version(db, key, meta["revision"]),
                 "feedback": [
                     {**dict(r), "context": json.loads(r["context"])}
@@ -181,6 +433,38 @@ class Store:
                     )
                 ],
             }
+
+    @staticmethod
+    def _can_redo(redo, since):
+        # A different window may have undone a step from before this window opened.
+        # Redo must not skip across that boundary to reach a later step.
+        return bool(redo and redo[-1][1] > since)
+
+    def edit_history(self, key, since=0):
+        with self.db() as db:
+            db.execute("BEGIN")
+            meta = db.execute("SELECT revision,undo,redo FROM decks WHERE id=?",(key,)).fetchone()
+            check(meta,"幻灯片不存在")
+            undo, redo = json.loads(meta["undo"]), json.loads(meta["redo"])
+            undo = [pair for pair in undo if pair[1] > since]
+            redo = redo if self._can_redo(redo, since) else []
+            revisions = [after for _,after in undo + redo[::-1]]
+            labels = dict.fromkeys(revisions, "编辑幻灯片")
+            # Project small fields from historical requests; a single pasted page
+            # may otherwise contain megabytes of content. Duplicate-copy receipts
+            # in older libraries have a plain-text payload.
+            if revisions:
+                for row in db.execute("""SELECT json_extract(response,'$.revision') AS revision,
+                    json_extract(payload,'$.edits[0].path') AS path,
+                    json_extract(payload,'$.edits[0].remove') AS removed,
+                    json_extract(payload,'$.edits[1].path') AS second_path
+                    FROM requests WHERE deck=? AND json_extract(response,'$.revision') IN
+                    (SELECT value FROM json_each(?)) AND CASE WHEN json_valid(payload)
+                    THEN json_extract(payload,'$.op') END='edit'""", (key,dump(revisions))):
+                    if row["revision"] in labels:
+                        labels[row["revision"]] = edit_label(row)
+            return {"revision":meta["revision"], "position":len(undo),
+                    "steps":["本次起点", *(labels[v] for v in revisions)]}
 
     def transact(self, key, cmd, *, connection=None):
         op = cmd["op"]
@@ -198,23 +482,41 @@ class Store:
                 check(seen[0] == packed, "请求 ID 已用于其他操作")
                 return json.loads(seen[1])
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
-            check(meta, "课件不存在")
+            check(meta, "幻灯片不存在")
             rev = meta["revision"]
             cur = self.version(db, key, rev)
             base = cmd["base"]
             check(type(base) is int and 0 <= base <= rev, "无效基础版本")
             undo, redo = json.loads(meta["undo"]), json.loads(meta["redo"])
+            since = cmd.get("since",0)
+            check(type(since) is int and 0 <= since <= rev, "无效的历史起点")
             result = {}
             if op == "edit":
                 cur = apply_edits(cur, self.version(db, key, base), cmd["edits"])
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
                 redo.clear()
+            elif op == "history":
+                if rev != base:
+                    raise Conflict("操作历史已更新，请重新选择步骤")
+                steps = undo + redo[::-1]
+                position = cmd.get("position")
+                start = sum(pair[1] <= since for pair in undo)
+                end = len(steps) if self._can_redo(redo,since) else len(undo)
+                check(type(position) is int and 0 <= position <= end-start, "本次历史步骤不存在")
+                position += start
+                if position == len(undo):
+                    result["revision"] = rev
+                    db.execute("INSERT INTO requests VALUES(?,?,?,?)",(key,req,packed,dump(result)))
+                    return result
+                target = steps[position][0] if position < len(undo) else steps[position-1][1]
+                cur = self.version(db,key,target)
+                undo, redo = steps[:position], steps[position:][::-1]
             elif op in {"undo", "redo"}:
                 if rev != base:
-                    raise Conflict("课件已更新，请确认后再撤销或重做")
+                    raise Conflict("幻灯片已更新，请确认后再撤销或重做")
                 src, dst = (undo, redo) if op == "undo" else (redo, undo)
-                check(src, "没有可撤销或重做的操作")
+                check(src and src[-1][1] > since, "本次打开后没有可撤销或恢复的操作")
                 item = src.pop()
                 cur = self.version(db, key, item[0 if op == "undo" else 1])
                 dst.append(item)
@@ -291,11 +593,13 @@ class Store:
 
     def portable(self, key):
         deck = self.state(key)["deck"]
-        assets = {}
         with self.db() as db:
-            for aid in asset_ids(deck):
-                r = db.execute(
-                    "SELECT mime,content FROM assets WHERE id=?", (aid,)
-                ).fetchone()
-                assets[aid] = f"data:{r[0]};base64," + base64.b64encode(r[1]).decode()
+            return self.pack_deck(db,deck)
+
+    @staticmethod
+    def pack_deck(db, deck):
+        assets = {}
+        for aid in asset_ids(deck):
+            r = db.execute("SELECT mime,content FROM assets WHERE id=?", (aid,)).fetchone()
+            assets[aid] = f"data:{r[0]};base64," + base64.b64encode(r[1]).decode()
         return {"deck": deck, "assets": assets}

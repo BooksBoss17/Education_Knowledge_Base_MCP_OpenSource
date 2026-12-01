@@ -177,7 +177,7 @@
   },
   {
     "name": "studio_import",
-    "description": "Import a user-provided local WPS PPT/PPTX or exported HTML package into the editor.",
+    "description": "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -229,7 +229,7 @@
   },
   {
     "name": "studio_export",
-    "description": "Export offline HTML under the deck title to an existing directory.",
+    "description": "Export a self-contained presentation under its title to an existing directory. format defaults to html for browsers; choose htmlppt for the Keye file association. Existing files with different content are protected.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -238,6 +238,13 @@
         },
         "directory": {
           "type": "string"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "html",
+            "htmlppt"
+          ]
         }
       },
       "required": [

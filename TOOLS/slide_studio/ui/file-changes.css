@@ -1,0 +1,19 @@
+.changes-trigger {
+  margin-left: auto; padding: 6px 12px; border: 1px solid #ccd8d0; border-radius: 6px;
+  background: white; color: #28473d; font: inherit; cursor: pointer;
+}
+#fileChanges {
+  position: fixed; inset: 12px 12px auto auto; margin: 0; padding: 16px;
+  width: min(390px, calc(100vw - 24px)); box-sizing: border-box;
+  border: 1px solid #ced9d1; border-radius: 10px; background: white; color: #203b31;
+  box-shadow: 0 8px 30px #1538262b; font: 14px/1.45 system-ui,sans-serif;
+}
+#fileChanges header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+#fileChanges h2 { margin: 0; font-size: 18px; }
+#fileChanges button { background: none; color: inherit; border: 0; font-size: 21px; cursor: pointer; }
+#fileChanges ol { list-style: none; margin: 0; padding: 0; overflow: auto; max-height: min(65vh, 460px); }
+#fileChanges li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 10px; padding: 10px 0; border-top: 1px solid #e1e8e3; }
+#fileChanges li strong,#fileChanges li small { grid-column: 1/-1; overflow-wrap: anywhere; }
+#fileChanges li span { color: #22654e; }
+#fileChanges time,#fileChanges small { color: #66756e; }
+#fileChanges p { margin: 12px 0 0; }

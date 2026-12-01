@@ -3,6 +3,39 @@ window.Classpage = (() => {
   const el = (tag, cls) =>
     Object.assign(document.createElement(tag), { className: cls || "" });
   const initialStyles = new WeakMap();
+  function officeFormula(xml) {
+    const ns = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
+    if (root.namespaceURI !== ns) return null;
+    const math = (name, ...children) => {
+      const node = document.createElementNS("http://www.w3.org/1998/Math/MathML", name);
+      node.append(...children);
+      return node;
+    };
+    function convert(node) {
+      const name = node.localName;
+      const kids = [...node.children].filter(n => n.namespaceURI === ns && !n.localName.endsWith("Pr"));
+      const part = key => {
+        const child = kids.find(n => n.localName === key);
+        return child ? convert(child) : math("mrow");
+      };
+      const prop = (key, fallback) => node.firstElementChild?.localName === name+"Pr"
+        ? node.firstElementChild.getElementsByTagNameNS(ns,key)[0]?.getAttributeNS(ns,"val") ?? fallback : fallback;
+      if (name === "t") return math("mtext",node.textContent);
+      if (name === "f") return math("mfrac",part("num"),part("den"));
+      if (name === "rad") return prop("degHide","0") === "1" || !part("deg").textContent
+        ? math("msqrt",part("e")) : math("mroot",part("e"),part("deg"));
+      if (name === "sSup") return math("msup",part("e"),part("sup"));
+      if (name === "sSub") return math("msub",part("e"),part("sub"));
+      if (name === "sSubSup") return math("msubsup",part("e"),part("sub"),part("sup"));
+      if (name === "limUpp" || name === "limLow") return math(name === "limUpp" ? "mover" : "munder",part("e"),part("lim"));
+      if (name === "d") return math("mrow",math("mo",prop("begChr","(")),...kids.map(convert),math("mo",prop("endChr",")")));
+      if (name === "nary") return math("mrow",math("munderover",math("mo",prop("chr","∫")),part("sub"),part("sup")),part("e"));
+      if (name === "mr") return math("mtr",...kids.map(n => math("mtd",convert(n))));
+      return math(name === "m" ? "mtable" : "mrow", ...kids.map(convert));
+    }
+    return math("math",convert(root));
+  }
   function formula(text) {
     if (!text.trimStart().startsWith("<math")) return null;
     const tree = new DOMParser().parseFromString(text, "application/xml");
@@ -30,6 +63,7 @@ window.Classpage = (() => {
   function renderObject(obj, assetURL, live = false, wheelNavigation = false) {
     const box = el("div", "layer"),
       face = el("div", "visual");
+    if (obj.shape) face.dataset.geometry = obj.shape;
     Object.assign(box.style, {
       left: obj.x + "px",
       top: obj.y + "px",
@@ -77,7 +111,7 @@ window.Classpage = (() => {
         textAlign: obj.align,
       });
       if (obj.type === "ellipse") face.style.borderRadius = "50%";
-      if (obj.type === "arrow")
+      if (obj.type === "arrow" && !obj.shape)
         face.style.clipPath =
           "polygon(0 28%,85% 28%,85% 0,100% 50%,85% 100%,85% 72%,0 72%)";
       if (obj.type === "table") {
@@ -108,8 +142,9 @@ window.Classpage = (() => {
         face.textContent = obj.text;
         if (obj.type === "formula") {
           face.style.fontFamily = '"Cambria Math",serif';
-          const math = formula(obj.text);
+          const math = obj.omml ? officeFormula(obj.omml) : formula(obj.text);
           if (math) face.replaceChildren(math);
+          if (!obj.text.trim() && !math?.textContent) face.classList.add("empty-equation");
         }
       }
     }
@@ -133,9 +168,20 @@ window.Classpage = (() => {
     assetURL,
     live = false,
     wheelNavigation = false,
+    editWebPage = false,
   ) {
-    canvas.replaceChildren();
+    const interactive = live || editWebPage;
+    const oldFrame = canvas.querySelector(":scope > .web-page-frame");
+    const reuse = slide.webPage && oldFrame?.dataset.asset === slide.webPage &&
+      canvas.classList.contains("adaptive-web-page") === interactive;
+    if (reuse) {
+      for (const node of [...canvas.children]) if (node !== oldFrame) node.remove();
+    } else canvas.replaceChildren();
     styleCanvas(canvas, deck, slide, assetURL);
+    if (slide.webPage) {
+      canvas.classList.toggle("adaptive-web-page",interactive);
+      if (!reuse) canvas.append(StudioComponent.webPage(slide,assetURL,interactive,wheelNavigation));
+    }
     for (const id of slide.order) {
       const box = renderObject(slide.elements[id], assetURL, live, wheelNavigation);
       box.dataset.object = id;
@@ -306,6 +352,16 @@ window.Classpage = (() => {
     };
   }
   function fit(canvas, holder, deck) {
+    if (canvas.classList.contains("adaptive-web-page") && holder.clientWidth && holder.clientHeight) {
+      const scale = holder.clientWidth / deck.width;
+      canvas.style.height = holder.clientHeight / scale + "px";
+      canvas.style.transform = "scale(" + scale + ")";
+      const frame = canvas.querySelector(":scope > .web-page-frame");
+      frame.style.width = holder.clientWidth+"px";
+      frame.style.height = holder.clientHeight+"px";
+      frame.style.transform = "scale(" + (1/scale) + ")";
+      return scale;
+    }
     const scale = Math.min(
       holder.clientWidth / deck.width,
       holder.clientHeight / deck.height,
@@ -485,7 +541,7 @@ window.Classpage = (() => {
       yes.focus();
     };
     const key = (e) => {
-      if (deciding) return;
+      if (deciding || menu.visible) return;
       if (e.key === "Escape" && opts.close) {
         e.preventDefault();
         requestExit();
@@ -502,21 +558,69 @@ window.Classpage = (() => {
         previous();
       }
     };
+    const lens = presenterLens(stage, button, () => ink.deactivate());
+    ink.tools.addEventListener("click", () => { if (ink.enabled) lens.close(); });
+    const menu = presenterMenu(stage, deck, () => page, index => {
+      if (index < 0 || index >= deck.order.length || (index === page && step === 0)) return;
+      page = index;
+      step = 0;
+      draw(true);
+    }, () => requestExit(opts.close || dispose), button);
+    function openMenu(x, y) {
+      if (deciding) return;
+      ink.end();
+      ink.closeSettings();
+      menu.open(x, y);
+    }
+    function contextMenu(event) {
+      event.preventDefault();
+      openMenu(event.clientX, event.clientY);
+    }
+    const screenshot = button("保存截图", async () => {
+      if (deciding) return;
+      deciding = true;
+      ink.end();
+      finishTransition();
+      stage.inert = true;
+      stage.classList.add("capturing-slide");
+      controls.classList.add("capturing-slide");
+      const clean = () => {
+        stage.classList.remove("capturing-slide");
+        controls.classList.remove("capturing-slide");
+      };
+      try {
+        if (opts.screenshot) {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await opts.screenshot(canvas, page + 1);
+        } else {
+          const blob = await captureSlideTab(canvas);
+          clean();
+          await saveSlidePNG(stage.parentElement, blob, deck.title, page + 1);
+        }
+      } catch (error) {
+        clean();
+        if (error.name !== "AbortError") {
+          await saveSlidePNG(stage.parentElement, null, "", 0, error.message);
+        }
+      } finally {
+        clean();
+        stage.inert = false;
+        deciding = false;
+        screenshot.focus({preventScroll:true});
+      }
+    });
     controls.replaceChildren(
       button("‹ 上一步", previous),
       status,
       button("下一步 ›", next),
       ink.tools,
+      lens.tools,
+      screenshot,
       button("备注", () => {
         notes.hidden = !notes.hidden;
       }),
       button("全屏", opts.fullscreen || (() => stage.parentElement.requestFullscreen?.().catch(() => {}))),
     );
-    if (opts.nextScreen) controls.append(button("切换屏幕", opts.nextScreen));
-    if (opts.feedback)
-      controls.append(
-        button("反馈此刻", () => requestExit(() => opts.feedback(deck.order[page], step))),
-      );
     if (opts.close) controls.append(button("退出", () => requestExit()));
     const toggle = button("", () =>
       setControlsCollapsed(!controls.classList.contains("controls-collapsed")),
@@ -555,39 +659,48 @@ window.Classpage = (() => {
       else previous();
     }
     function wheel(event) {
-      if (ink.enabled || ink.tools.contains(event.target)) return;
+      if (menu.visible || deciding || ink.enabled || ink.tools.contains(event.target) ||
+          event.target.closest(".slide-lens, .lens-tools")) return;
       const delta = slideWheelDelta(event);
       if (!delta) return;
       event.preventDefault();
       navigateByWheel(delta);
     }
-    function componentWheel(event) {
-      if (ink.enabled) return;
+    function componentMessage(event) {
       const data = event.data;
-      if (data?.type !== "studio-wheel" || !Number.isFinite(data.delta) || !data.delta)
-        return;
-      const frames = canvas.querySelectorAll("iframe.component-frame");
-      if ([...frames].some(frame => frame.contentWindow === event.source))
+      if (deciding || !["studio-wheel","studio-contextmenu","studio-web-exit"].includes(data?.type)) return;
+      const frame = [...canvas.querySelectorAll("iframe.component-frame, iframe.web-page-frame")].find(f => f.contentWindow === event.source);
+      if (!frame) return;
+      if (data.type === "studio-web-exit" && frame.classList.contains("web-page-frame")) { requestExit(); return; }
+      if (data.type === "studio-contextmenu" && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+        const rect = frame.getBoundingClientRect();
+        openMenu(rect.left + rect.width*Math.min(1,Math.max(0,data.x)), rect.top + rect.height*Math.min(1,Math.max(0,data.y)));
+      } else if (data.type === "studio-wheel" && !ink.enabled && !menu.visible && Number.isFinite(data.delta))
         navigateByWheel(data.delta);
     }
     const click = (e) => {
-      if (ink.enabled) return;
+      if (deciding || ink.enabled) return;
       if (!e.target.closest("audio,video,button,.speaker-notes")) next();
     };
     stage.addEventListener("click", click);
+    stage.addEventListener("contextmenu", contextMenu);
+    controls.addEventListener("contextmenu", contextMenu);
+    controls.addEventListener("pointerdown", menu.close);
     const beforeUnload = e => {
       if (ink.dirty) { e.preventDefault(); e.returnValue = ""; }
     };
     if (!window.chrome?.webview) window.addEventListener("beforeunload",beforeUnload);
     stage.addEventListener("wheel", wheel, { passive: false });
     controls.addEventListener("wheel", wheel, { passive: false });
-    window.addEventListener("message", componentWheel);
+    window.addEventListener("message", componentMessage);
     document.addEventListener("keydown", key);
     const ro = new ResizeObserver(() => {
       const before = canvas.style.transform;
       const scale = fit(canvas, stage, deck);
       if (before !== canvas.style.transform) finishTransition();
       ink.resize(scale);
+      lens.resize();
+      menu.close();
     });
     ro.observe(stage);
     draw(true);
@@ -601,13 +714,16 @@ window.Classpage = (() => {
       stage.removeEventListener("click", click);
       stage.removeEventListener("wheel", wheel);
       controls.removeEventListener("wheel", wheel);
-      window.removeEventListener("message", componentWheel);
+      stage.removeEventListener("contextmenu", contextMenu);
+      controls.removeEventListener("contextmenu", contextMenu);
+      controls.removeEventListener("pointerdown", menu.close);
+      window.removeEventListener("message", componentMessage);
       window.removeEventListener("beforeunload",beforeUnload);
       controls.classList.remove("controls-collapsed");
       stage.replaceChildren();
       controls.replaceChildren();
     };
-    dispose.requestExit = requestExit;
+    dispose.requestExit = () => menu.visible ? menu.close() : requestExit();
     return dispose;
   }
   function playOffline() {
@@ -617,7 +733,7 @@ window.Classpage = (() => {
     let dispose;
     function start() {
       dispose = play(pack.deck, id=>pack.assets[id],stage,controls,{
-        inkQuestion:"保存笔迹并下载一份带批注的 HTML 课件吗？",
+        inkQuestion:"保存笔迹并下载一份带批注的 HTML 幻灯片吗？",
         saveInk(edits) {
           const updated = {...pack, deck:structuredClone(pack.deck)};
           for (const edit of edits) {
@@ -636,7 +752,7 @@ window.Classpage = (() => {
           doc.querySelector("#classpage-data").textContent = payload;
           const url = URL.createObjectURL(new Blob(["<!doctype html>",doc.outerHTML],{type:"text/html;charset=utf-8"}));
           const a = document.createElement("a");
-          a.href = url; a.download = (document.title || "课件") + "-批注.html"; a.click();
+          a.href = url; a.download = (document.title || "幻灯片") + "-批注.html"; a.click();
           setTimeout(()=>URL.revokeObjectURL(url),60000);
           pack.deck = updated.deck;
         },

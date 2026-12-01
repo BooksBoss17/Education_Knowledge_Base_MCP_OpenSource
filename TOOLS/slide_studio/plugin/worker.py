@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from deck import check
 from mcp_stdio import TOOLS, invoke_tool
-from portable import filename
+from portable import export_suffix, filename
 from store import Store
 from studio import DEFAULT_HOME
 
@@ -31,7 +31,7 @@ def execute(request):
         args["path"] = str(src)
     if name in {"export", "package"}:
         directory = allowed(workspace / args["directory"], [workspace])
-        output = filename(store.state(args["id"])["deck"]["title"])
+        output = filename(store.state(args["id"])["deck"]["title"], export_suffix(args) if name=="export" else ".html")
         if name == "package":
             output = output[:-5] + ".zip"
         allowed(directory / output, [workspace])

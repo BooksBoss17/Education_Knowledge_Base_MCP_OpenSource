@@ -73,7 +73,7 @@ def issue(store, deck, room):
     validate_room(room)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        check(db.execute("SELECT 1 FROM decks WHERE id=?", (deck,)).fetchone(), "课件不存在")
+        check(db.execute("SELECT 1 FROM decks WHERE id=?", (deck,)).fetchone(), "幻灯片不存在")
         expire(db)
         prior = current_link(db, deck, room)
         check(not prior or prior["state"] == "pairing", "请先断开已绑定的会话")
@@ -120,7 +120,7 @@ def recover(store, deck, room, link):
         check(not current_link(db, deck, room), "请先断开本对话框现有连接")
         changed = db.execute("UPDATE session_links SET room=?,version=version+1 WHERE id=? AND deck=? AND state='bound'",
                              (room, link, deck))
-        check(changed.rowcount == 1, "此会话已断开或课件不匹配")
+        check(changed.rowcount == 1, "此会话已断开或幻灯片不匹配")
     return {}
 
 

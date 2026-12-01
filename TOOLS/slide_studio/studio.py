@@ -21,7 +21,7 @@ import webbrowser
 
 from deck import Conflict, apply_edits, blank, check, uid
 from example import example
-from portable import ROOT, filename, import_ppt, offline, read_html
+from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
 from store import Store, dump
 import session_link
 import codex_notify
@@ -68,7 +68,7 @@ def save_presentation_ink(server, key, args):
     try:
         handle = lock.open("xb")
     except FileExistsError as err:
-        raise Conflict("课件文件正在保存，请稍后重试") from err
+        raise Conflict("幻灯片文件正在保存，请稍后重试") from err
     temporary = None
     try:
         handle.close()
@@ -92,7 +92,34 @@ def save_presentation_ink(server, key, args):
         lock.unlink(missing_ok=True)
 
 
+def reveal_slide_file(file):
+    check(Path(file).is_file(), "文件已移动或删除")
+    if os.name != "nt":
+        return False
+    import ctypes
+    ole, shell = ctypes.OleDLL("ole32"), ctypes.OleDLL("shell32")
+    ole.CoInitializeEx(None, 2)
+    pidl = ctypes.c_void_p()
+    try:
+        shell.SHParseDisplayName(str(file), None, ctypes.byref(pidl), 0, None)
+        shell.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+    finally:
+        ole.CoTaskMemFree(pidl)
+        ole.CoUninitialize()
+    return True
+
+
 def import_path(store, path, *, reopen=False):
+    path = Path(path).resolve(strict=True)
+    key = _read_path(store,path,reopen=reopen)
+    if reopen:
+        store.remember_source(key,path)
+    else:
+        store.remember_disk_file(key,path,"导入文件")
+    return key
+
+
+def _read_path(store, path, *, reopen):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() in {".ppt", ".pptx"}:
         return import_ppt(store, path, reopen=reopen)
@@ -102,11 +129,18 @@ def import_path(store, path, *, reopen=False):
         store,
         path.read_text("utf-8-sig"),
         path.name,
-        {p.name: p.read_bytes() for p in images.glob("[0-9]*.png")}
-        if images.is_dir()
-        else None,
+        images if images.is_dir() else None,
         reopen=reopen,
     )
+
+
+def record_open_source(store, key, name, header):
+    if not header:
+        return
+    path = Path(unquote(header))
+    if (path.is_absolute() and path.name == name and path.suffix.lower() in {".html", ".htmlppt", ".ppt", ".pptx"}
+            and not str(path).startswith(("\\\\", "//")) and path.is_file()):
+        store.remember_source(key, path)
 
 
 def agent_call(store, name, args):
@@ -123,7 +157,7 @@ def agent_call(store, name, args):
     if name == "library":
         return store.library()
     if name == "create":
-        return {"id": store.create(blank(args["title"]))}
+        return {"id": store.create(blank(args["title"]),actor="新建")}
     if name == "import":
         return {"id": import_path(store, args["path"])}
     key = args["id"]
@@ -144,16 +178,19 @@ def agent_call(store, name, args):
                 check(
                     a.namelist() == b.namelist()
                     and all(a.read(n) == b.read(n) for n in a.namelist()),
-                    "同名课件包已存在且内容不同",
+                    "同名幻灯片包已存在且内容不同",
                 )
         else:
             with dest.open("xb") as f:
                 f.write(content)
+            with store.db() as db:
+                store.log_change(db,key,"导出文件包",str(dest))
         return {"file": str(dest)}
     if name == "export":
+        suffix = export_suffix(args)
         html = offline(store, key)
         dest = Path(args["directory"]).resolve(strict=True) / filename(
-            store.state(key)["deck"]["title"]
+            store.state(key)["deck"]["title"], suffix
         )
         if dest.exists():
             check(
@@ -162,6 +199,7 @@ def agent_call(store, name, args):
         else:
             with dest.open("x", encoding="utf8") as f:
                 f.write(html)
+        store.remember_disk_file(key,dest,"导出文件")
         return {"file": str(dest)}
     state = store.state(key)
     if name == "feedback":
@@ -226,6 +264,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/home.js",
             "/home.css",
             "/workspace.js",
+            "/file-changes.css",
             "/session-dock.js",
             "/player.js",
             "/player.css",
@@ -286,6 +325,7 @@ class HTTP(BaseHTTPRequestHandler):
                     src = Path(tmp) / name
                     src.write_bytes(data)
                     key = import_ppt(store, src, reopen=self.headers.get("X-Studio-Open") == "1")
+                record_open_source(store, key, name, self.headers.get("X-Studio-Source"))
                 self.send(201, {"id": key})
                 return
             if path == "/api/asset":
@@ -295,6 +335,44 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             args = json.loads(data or b"{}")
+            if path in {"/api/save-as-native","/api/save-working"}:
+                from save_as import save_working_file
+                if path == "/api/save-as-native":
+                    check(self.server.save_secret and hmac.compare_digest(
+                        self.headers.get("X-Keye-Save",""),self.server.save_secret), "需要桌面另存为对话框授权")
+                    check(isinstance(args["path"],str), "缺少文件位置")
+                result = save_working_file(store,args["id"],args["revision"],
+                    args["path"] if path == "/api/save-as-native" else None)
+                self.send(200,result)
+                return
+            if path == "/api/browser-copy":
+                from save_as import current_deck, named_copy
+                from portable import offline_pack
+                with store.db() as db:
+                    db.execute("BEGIN")
+                    deck = current_deck(store,db,args["id"],args["revision"])
+                    if not args.get("working"):
+                        deck = named_copy(deck,args["title"])
+                    html = offline_pack(store.pack_deck(db,deck),args["id"] if args.get("working") else uid())
+                self.send(200, {"html":html})
+                return
+            if path == "/api/browser-saved":
+                from portable import source_fingerprint, offline_pack
+                check(re.fullmatch(r"[0-9a-f]{64}",args["digest"]), "无效的文件摘要")
+                fingerprint = source_fingerprint(args["name"],[args["digest"]])
+                with store.db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    key = args["id"]
+                    deck = store.version(db,key,args["revision"])
+                    saved = offline_pack(store.pack_deck(db,deck),key).encode("utf8")
+                    check(hmac.compare_digest(hashlib.sha256(saved).hexdigest(),args["digest"]), "文件内容与保存版本不符")
+                    check(Path(args["name"]).suffix.lower() in {".htmlppt",".html"}, "无效的幻灯片文件名")
+                    check(not db.execute("SELECT 1 FROM opened_sources WHERE fingerprint=? AND deck!=?",(fingerprint,key)).fetchone(),
+                          "文件已关联其他幻灯片")
+                    db.execute("INSERT OR IGNORE INTO opened_sources VALUES(?,?)",(fingerprint,key))
+                    store.log_change(db,key,"保存文件",args["name"])
+                self.send(200,{})
+                return
             dock_actions = {
                 "/api/session/status": session_link.status,
                 "/api/session/issue": session_link.issue,
@@ -324,6 +402,7 @@ class HTTP(BaseHTTPRequestHandler):
                     },
                     reopen=self.headers.get("X-Studio-Open") == "1",
                 )
+                record_open_source(store, key, args["name"], self.headers.get("X-Studio-Source"))
                 self.send(201, {"id": key})
                 return
             if path == "/api/agent":
@@ -382,7 +461,42 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/api/create":
-                self.send(201, {"id": store.create(blank(args["title"]))})
+                self.send(201, {"id": store.create(blank(args["title"]),actor="新建")})
+                return
+            if path == "/api/home/duplicate":
+                self.send(201, store.duplicate(args["id"], args["request"]))
+                return
+            if path == "/api/home/delete":
+                store.delete(args["id"], args["base"])
+                self.send(200, {})
+                return
+            if path == "/api/home/manage":
+                store.manage_items(args["action"], args["items"])
+                self.send(200, {})
+                return
+            if path == "/api/home/sort":
+                self.send(200, store.home_sort(args["sort"]))
+                return
+            if path == "/api/home/location":
+                result = store.file_location(args["id"])
+                result["opened"] = bool(result["path"]) and reveal_slide_file(result["path"])
+                self.send(200, result)
+                return
+            if path == "/api/home/saved-output":
+                output = Path(args["path"])
+                action = {".png":"保存截图",".zip":"导出文件包"}.get(output.suffix.lower())
+                check(action and output.is_absolute() and output.is_file(), "找不到保存的文件")
+                with store.db() as db:
+                    store.log_change(db,args["id"],action,str(output))
+                self.send(200,{})
+                return
+            if path in {"/api/home/saved-file","/api/home/relink"}:
+                if path.endswith("/relink"):
+                    store.relink_file(args["id"], args["path"])
+                else:
+                    store.remember_disk_file(args["id"],args["path"],"导出文件")
+                opened = bool(args.get("reveal")) and reveal_slide_file(args["path"])
+                self.send(200, {"opened":opened,"path":args["path"]})
                 return
             if path.startswith("/api/open/"):
                 self.send(200, store.state(path.split("/")[-1], opened=True))
@@ -408,14 +522,25 @@ class HTTP(BaseHTTPRequestHandler):
         elif path == "/api/library":
             self.send(200, store.library())
             return
+        elif path == "/api/file-changes":
+            self.send(200, store.file_changes())
+            return
         elif path == "/api/home":
             self.send(200, store.home_items())
+            return
+        elif path == "/api/home/sort":
+            self.send(200, store.home_sort())
             return
         elif path.startswith("/api/cover/"):
             self.send(200, store.cover(path.split("/")[-1]))
             return
+        elif path.startswith("/api/history/"):
+            since = int(parse_qs(urlsplit(self.path).query).get("since",["0"])[0])
+            self.send(200, store.edit_history(path.split("/")[-1],since))
+            return
         elif path.startswith("/api/state/"):
-            self.send(200, store.state(path.split("/")[-1]))
+            since = int(parse_qs(urlsplit(self.path).query).get("since",["0"])[0])
+            self.send(200, store.state(path.split("/")[-1],since=since))
             return
         elif path.startswith("/api/revision/"):
             key = path.split("/")[-1]
@@ -423,7 +548,7 @@ class HTTP(BaseHTTPRequestHandler):
                 row = db.execute(
                     "SELECT revision FROM decks WHERE id=?", (key,)
                 ).fetchone()
-                check(row, "课件不存在")
+                check(row, "幻灯片不存在")
             result = {"revision": row[0]}
             query = parse_qs(urlsplit(self.path).query)
             if "room" in query:
@@ -445,7 +570,7 @@ class HTTP(BaseHTTPRequestHandler):
         elif path.startswith("/api/export/"):
             key = path.split("/")[-1]
             export_format = parse_qs(urlsplit(self.path).query).get("format", ["html"])
-            check(export_format in (["html"], ["htmlppt"]), "未知的课件导出格式")
+            check(export_format in (["html"], ["htmlppt"]), "未知的幻灯片导出格式")
             name = filename(store.state(key)["deck"]["title"], "." + export_format[0])
             self.send(
                 200,
@@ -485,6 +610,9 @@ class HTTP(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(last - first + 1))
             self.send_header("Accept-Ranges", "bytes")
+            if mime == "application/octet-stream":
+                self.send_header("Content-Disposition", "attachment")
+                self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "private, max-age=86400, immutable")
             if partial:
@@ -573,8 +701,7 @@ def main():
         with source.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").digest()
     target = import_path(store, args.open, reopen=True) if args.open else None
-    if not store.library():
-        store.create(example())
+    store.initialize_home(example)
     server = WorkspaceHTTPServer(("127.0.0.1", args.port), HTTP)
     server.daemon_threads = True
     server.worker_deck = None
@@ -588,6 +715,7 @@ def main():
     wake_worker = threading.Thread(target=codex_notify.watch, args=(store, wake_stop), daemon=True)
     wake_worker.start()
     server.token = secrets.token_urlsafe(32)
+    server.save_secret = secrets.token_urlsafe(32) if args.desktop else None
     query = "?deck=" + target if target else ""
     url = f"http://127.0.0.1:{server.server_port}/{query}#access={server.token}"
     connection = args.home / "session.json"
@@ -598,7 +726,7 @@ def main():
             server.shutdown()
 
         threading.Thread(target=wait_for_host, daemon=True).start()
-        print(dump({"url": url, "deck": target}), flush=True)
+        print(dump({"url": url, "deck": target, "saveSecret":server.save_secret}), flush=True)
     else:
         connection.write_text(dump({"url": url, "pid": os.getpid()}), "utf8")
         print("可页 " + url, flush=True)

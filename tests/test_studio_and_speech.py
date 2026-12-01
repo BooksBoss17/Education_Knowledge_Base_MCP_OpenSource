@@ -1,4 +1,5 @@
 """Exercise public Studio stdio and the HTTP speech provider with synthetic inputs."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,24 @@ def test_studio_public_stdio(tmp_path):
             imported = call("studio_import", path=str(slide_file))["id"]
             assert call("studio_inspect", id=imported)
             assert "ink-exit" in exported.read_text("utf8")
+            web = workspace/"Interactive.html"
+            source = b"<!doctype html><title>Interactive page</title><button>Hello</button>"
+            web.write_bytes(source)
+            key = call("studio_import", path=str(web))["id"]
+            pages = call("studio_inspect", id=key)["pages"]
+            assert len(pages) == 1
+            page = call("studio_inspect", id=key, slide=pages[0]["id"])["slide"]
+            assert page["webPage"] == hashlib.sha256(source).hexdigest()
+            assert page["elements"] == {}
+            out = Path(call("studio_export", id=key, directory=str(workspace), format="htmlppt")["file"])
+            assert out == web.with_suffix(".htmlppt") and web.read_bytes() == source
+            imported = call("studio_import", path=str(out))["id"]
+            assert call("studio_inspect", id=imported, slide=pages[0]["id"])["slide"] == page
+            for invalid in ({"format":"exe"}, {"directory":str(tmp_path),"format":"htmlppt"}):
+                with pytest.raises(AssertionError, match="isError"):
+                    call("studio_export", **({"id":key,"directory":str(workspace)} | invalid))
+            assert not (tmp_path/out.name).exists()
+
 
         finally:
             proc.stdin.close()

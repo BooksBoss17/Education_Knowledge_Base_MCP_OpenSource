@@ -4,6 +4,7 @@ import posixpath
 from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
+from equations import NS as MATH, input_for_omml
 
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MIME = {
@@ -51,10 +52,21 @@ def attach(store, deck, source):
             shapes = ET.fromstring(z.read(part)).find(".//{*}spTree")
             if shapes is None:
                 continue
-            for shape in shapes:
+            for shape in shapes.iter():
+                if shape.tag.rsplit("}",1)[-1] not in {"sp","pic","graphicFrame","cxnSp"}:
+                    continue
                 meta = shape.find("./*/{*}cNvPr")
                 if meta is None:
                     continue
+                target = slide["elements"].get(f"s{i + 1}-" + meta.get("id", ""))
+                equations = shape.findall(f".//{{{MATH}}}oMath")
+                # A text box may mix prose and math. Keep its WPS appearance in that case.
+                if (target and len(equations) == 1 and shape.tag.endswith("}sp") and
+                        not any((t.text or "").strip() for t in shape.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/main}r/{http://schemas.openxmlformats.org/drawingml/2006/main}t"))):
+                    target.update(type="formula", text=input_for_omml(equations[0]),
+                                  omml=ET.tostring(equations[0], encoding="unicode"))
+                    if "original" in target:
+                        target["original"].update(type="formula", text=target["text"])
                 media = [
                     e
                     for e in shape.iter()
@@ -70,7 +82,6 @@ def attach(store, deck, source):
                     (p for p in paths if p and PurePosixPath(p).suffix.lower() in MIME),
                     None,
                 )
-                target = slide["elements"].get(f"s{i + 1}-" + meta.get("id", ""))
                 if not file or not target or z.getinfo(file).file_size > 256 * 1024**2:
                     warnings.add(f"第 {i + 1} 页的媒体以封面保留，未嵌入播放文件。")
                     continue

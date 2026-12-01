@@ -28,5 +28,5 @@ def package(store, key):
                 data = snapshot(store, key, sid)
             archive.writestr(top + f"images/{i:03}.png", data)
     if store.state(key)["revision"] != state["revision"]:
-        raise ValueError("打包时课件已更改，请重试")
+        raise ValueError("打包时幻灯片已更改，请重试")
     return out.getvalue()

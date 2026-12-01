@@ -7,6 +7,7 @@ import math
 import re
 import uuid
 from motion import CATALOG
+from equations import normalize
 
 FORMAT = "classpage/1"
 TYPES = {
@@ -102,7 +103,7 @@ def ordered(container, field):
 def asset_ids(deck):
     ids = set()
     for slide in deck["slides"].values():
-        ids.update(slide[k] for k in ("reference", "backdrop") if slide.get(k))
+        ids.update(slide[k] for k in ("reference", "backdrop", "webPage") if slide.get(k))
         ids.update(
             obj[k]
             for obj in slide["elements"].values()
@@ -117,15 +118,17 @@ def validate(deck):
         deck["format"] == FORMAT
         and string(deck["title"], 160)
         and deck["title"].strip(),
-        "无效课件格式或名称",
+        "无效幻灯片格式或名称",
     )
     check(all(number(deck[k], 20, 10000) for k in ("width", "height")), "画布尺寸无效")
     check(
         color(deck["theme"]["accent"]) and color(deck["theme"]["paper"]), "主题颜色无效"
     )
     slides = ordered(deck, "slides")
-    check(0 < len(slides) <= 2000, "课件需要 1–2000 页")
+    check(0 < len(slides) <= 2000, "幻灯片需要 1–2000 页")
     for slide in slides.values():
+        if "webPage" in slide:
+            check(isinstance(slide["webPage"],str) and ASSET.fullmatch(slide["webPage"]), "网页资源标识无效")
         check(string(slide["title"], 500) and string(slide["notes"]), "无效标题或备注")
         check(
             color(slide["background"])
@@ -294,4 +297,4 @@ def apply_edits(current, base, edits):
             a[key] = copy.deepcopy(op["value"])
             b[key] = copy.deepcopy(op["value"])
     validate(draft)
-    return draft
+    return normalize(draft,current)
