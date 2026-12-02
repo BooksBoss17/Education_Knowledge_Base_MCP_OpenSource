@@ -17,14 +17,15 @@
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
     "README.md": "01df65390c5f0bce5015f52843c22fa987463f85e5ac1bb15ddbd01a05c30b96",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
-    "server.py": "d9b9886ae1d076de75378cdec89891eb7523257cb2c09762ccb2f3ba781c8b41",
+    "server.py": "e2ceee347f8d73651d5886b1c06d8943b2f519da9ea44844a0cf15ed54a951c0",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
     "TEXTBOOK_IMPORT.md": "5efc38f308c42032f48ff3da9dfbe4e2a44aa9b555c38bdf7a9f0ac750934293",
     "textbook_import.py": "abba8dd7e43e41765654e92439e2879e4a85c8bf38cddcee16b4d043946abb69",
     "vision_gate.py": "1f1bfbbf3e47cb5e53e31e06137a38f3dc6febf8c07fd88df1f418387e19c7d8",
     "workspace_manager.py": "1c40d05c1f4cbe9d61e7377a7d0c21ae3d655b611e4892ea28685a0fa4018977",
     "workspace_template.json": "1a61ac5507f0df3188b6f14db8d2ad222836fb5998cacac9e4a5702691bac042",
-    "source_image_worker.py": "f3a0198bfde08210a9a055c543d9b9d9f9f70fb2350a5bb772e9f3b84397f290"
+    "source_image_worker.py": "f3a0198bfde08210a9a055c543d9b9d9f9f70fb2350a5bb772e9f3b84397f290",
+    "stdio_transport.py": "6ed9dc8788bdbe910561b97451afaa3cbaf659d2d23fd6cc7eacd18bb852144e"
   },
   "skill_files": {
     "SKILLS/education-import-orchestrator/SKILL.md": "616ba73f425b3e06970711c30bf41543315528ee8a95a4049fb40887d1cc3a12",

@@ -29,7 +29,7 @@ jobs:
         run: |
           $receipt = Get-Content .local/runtime-selection.json | ConvertFrom-Json
           $python = Join-Path $PWD $receipt.python
-          & $python -m pip install "pytest>=8,<10"
+          & $python -m pip install "pytest>=8,<10" "PyYAML==6.0.3"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $python -m pytest tests -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

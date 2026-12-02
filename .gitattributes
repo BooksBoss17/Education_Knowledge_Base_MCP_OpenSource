@@ -1,6 +1,5 @@
-* text eol=lf
-*.py text eol=lf
-*.md text eol=lf
-*.json text eol=lf
+# This repository verifies packaged and working-tree bytes against SHA-256.
+* -text
 *.whl binary
-SOURCE/** -text
+*.png binary
+*.zip binary

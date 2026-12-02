@@ -1,0 +1,27 @@
+name: Windows first connection
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  connect:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install PyYAML==6.0.3 pytest
+      - run: python scripts/verify_release.py
+      - run: python scripts/package_onboarding.py --output "${{ runner.temp }}/connection-bundle"
+      - shell: pwsh
+        run: |
+          $env:EDUKB_TEST_BUNDLE = "${{ runner.temp }}/connection-bundle/EducationKnowledgeBase-Connect-Windows-x64.zip"
+          python -m pytest tests/test_onboarding.py -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EducationKnowledgeBase-Connect-Windows-x64
+          path: ${{ runner.temp }}/connection-bundle/*

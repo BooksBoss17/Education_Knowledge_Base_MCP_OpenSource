@@ -2,7 +2,18 @@
 
 项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
 
-将 PDF、截图、Word 转为可追溯的 Markdown。**模型由使用者选择：部署自己的本地服务，或通过本地网关调用联网 API。** 安装包只提供转换和调度所需的软件，模型由使用者配置。
+在 WorkBuddy 或 DeepSeek Harness 里查看本机资料，做一份能用浏览器打开的演示。需要整理扫描件时，可以再连接文档识别服务。
+
+## 第一次用？把这句话发给 WorkBuddy 或 DeepSeek Harness
+
+~~~text
+帮我把这个教育知识库连接到你这里。如果我已经装过，请继续用原来的知识库。连好后，请实际查看我的知识库，告诉我资料放在哪里。
+https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
+~~~
+
+在 Windows x64 上，首次可先查看资料和制作幻灯片。基础连接包自带私有运行环境，用户无需安装 Git、Python 或填写模型密钥。扫描件识别可在需要时启用。
+
+**给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
 核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.15.5**，发行版 **0.15.9**。
 
@@ -39,6 +50,8 @@ PDF / 图片 / Word中的截图
 成功识别的公式、表格区域在后续文字输入中遮盖，失败内容保留来源待核。四个角色可指向不同服务，也可以共用一个模型。普通聊天API不能直接充当版面检测器：layout 必须返回图像像素坐标、类别及阅读顺序。
 
 ## 快速开始（Windows MCP）
+
+以下步骤面向需要 PDF、截图、Word 转换的完整安装。基础连接见上面的“第一次用”。模型由使用者选择，可以部署自己的本地服务，也可以通过本地网关调用联网 API。
 
 安装 Python 3.11、Git。复制并编辑 `config/model-api.example.json`，指向你自己的四角色服务。核心连接回环地址；远端服务通过下一节的网关接入。
 
