@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.17.1",
+  "release_id": "mcp-v0.17.2",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
@@ -15,7 +15,7 @@
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
-    "README.md": "5b0eb995cd7f96d3c9482134eb14e4319ca6c6eeed547ac8b6dad794a1a1642c",
+    "README.md": "db7a56798d71de95e8c6c3b0e64206f8ed1f4647a8a5d5c851b5757d2810ed1d",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
     "server.py": "7471417fa74fb65aed5ec72a8a49b0b042ff6c0c425facda8891d278fe0a7b66",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
@@ -58,9 +58,9 @@
     "SKILLS/instructional-video-import/SKILL.md": "744742f6bcfa9ea8a1e209a24c2c9a62a41a7feadff49ab59dca13f1e83910d9",
     "SKILLS/instructional-video-import/scripts/video_import.py": "9c56fe5f41e0178c688a5de9d35ed7dab397f338db9d9644cd8bde84b2c97a2d"
   },
-  "bundle_version": "0.17.1",
+  "bundle_version": "0.17.2",
   "tool_manifests": {
-    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "4827dd1707bccef17107050ac6eb808be35354e81c624d71db1008bf4ce6d556",
+    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "7171d79ef657f2dc9c4b006ec882a835c674677dbce6b25b541e124362a60312",
     "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "cb21dd8ced5f1d60ed3ba72574c071325ede6584a908b450c74c9e466d4bbec4"
   },
   "version": "0.17.1"

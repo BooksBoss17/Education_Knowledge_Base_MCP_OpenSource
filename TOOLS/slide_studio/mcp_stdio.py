@@ -146,7 +146,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.6.1",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.6.2",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
                               "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}

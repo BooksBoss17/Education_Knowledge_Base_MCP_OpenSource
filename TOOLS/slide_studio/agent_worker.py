@@ -37,7 +37,7 @@ def process_one(store, key, feedback, endpoint, model, api_key):
     if scope == "deck":
         content["deck"] = deck
         system += "\nFor a new page add ['slides', newId] and update ['order'] in the same response."
-    else:
+    elif not (ctx.get("region") is not None and not ctx.get("selection")):
         content["page"] = page
     if scope in {"deck", "scene"}:
         guide = brief(deck, scope)

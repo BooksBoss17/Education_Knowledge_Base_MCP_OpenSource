@@ -10,7 +10,7 @@ The Playwright MCP package is installed by npm under its Apache-2.0 license. Qwe
 
 ## Keye (可页)
 
-The embedded Keye 1.6.1 runtime is distributed under AGPL-3.0-only. See [upstream notices](TOOLS/slide_studio/NOTICE).
+The embedded Keye 1.6.2 runtime is distributed under AGPL-3.0-only. See [upstream notices](TOOLS/slide_studio/NOTICE).
 
 ### Samples
 

@@ -1,4 +1,4 @@
-# 可页 1.6.1
+# 可页 1.6.2
 
 项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
 
@@ -16,3 +16,5 @@
 展示公式必须使用 OMML。原生 formula 使用 omml 字段，分式采用 m:f、m:num 和 m:den；完整对象见 studio_catalog(section="authoring") 的 formulaExample。自定义场景支持 application/omml+xml 和 window.studioFormula。
 
 互动网页缓存保存在本机文稿库。已绑定桌面会话的通知由可页安装版和相应宿主提供；本适配器负责读写、收件、回执和导出。
+
+普通框选交接选中的对象，划区识别交接页面和矩形坐标。
