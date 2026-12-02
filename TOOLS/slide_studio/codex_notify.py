@@ -32,8 +32,10 @@ def configure(store, deck, room, link_id, enabled):
     check(type(enabled) is bool, "唤醒开关无效")
     with store.db() as db:
         row = link.require_owner(db,deck,room,link_id)
-        check(row["state"]=="bound" and row["host"]=="Codex", "仅支持已绑定的 Codex 聊天")
-    if enabled:
+        check(row["state"]=="bound" and row["host"] in ("Codex","WorkBuddy"), "请选择支持通知的已绑定会话")
+    if enabled and row["host"]=="WorkBuddy":
+        check(workbuddy("verify",window_proofs(store,link_id,row["proof_hash"]),"verify")=="verified","请打开已配对的 WorkBuddy 聊天，使连接指令或上次取件提醒可见")
+    elif enabled:
         check(re.fullmatch(r"[0-9a-fA-F-]{36}",row["thread"]), "配对时需提供当前 Codex 线程的准确 ID")
         outcome=invoke("verify",row["thread"],row["proof_hash"])
         if outcome!="verified":
@@ -43,8 +45,35 @@ def configure(store, deck, room, link_id, enabled):
         db.execute("BEGIN IMMEDIATE")
         link.require_owner(db,deck,room,link_id)
         db.execute("UPDATE session_links SET wake_endpoint=?,version=version+1 WHERE id=?",
-                   (endpoint() if enabled else "",link_id))
+                   (("workbuddy:window" if row["host"]=="WorkBuddy" else endpoint()) if enabled else "",link_id))
     return {"enabled":enabled}
+
+def window_proofs(store,link_id,first):
+    # Chromium can virtualize the old pairing message. Only previously acknowledged
+    # notifications for this binding are eligible as replacement window proofs.
+    with store.db() as db:
+        rows=db.execute("""SELECT id FROM session_messages WHERE link=? AND wake='sent'
+            AND state IN ('received','resolved','needs_input') ORDER BY rowid DESC LIMIT 4""",(link_id,)).fetchall()
+    return ",".join([first]+[link.digest(r["id"]) for r in rows])
+
+def workbuddy(mode, proof, message_id, label=""):
+    helper=Path(__file__).with_name("WorkBuddyDelivery.exe")
+    if not helper.is_file() or not proof:
+        return "unavailable"
+    try:
+        with subprocess.Popen([str(helper),mode,proof,message_id,label],stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,encoding="ascii",
+                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as child:
+            try:
+                if mode=="notify" and os.name=="nt":
+                    import ctypes
+                    ctypes.windll.user32.AllowSetForegroundWindow(child.pid)
+                output,_=child.communicate("ready\n",timeout=10)
+                return output.strip() if child.returncode==0 else "uncertain"
+            finally:
+                if child.poll() is None:child.kill();child.communicate()
+    except (OSError,subprocess.TimeoutExpired):
+        return "uncertain" if mode=="notify" else "unavailable"
 
 
 def dispatch_one(store):
@@ -52,8 +81,8 @@ def dispatch_one(store):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         item=db.execute("""
-            SELECT m.id,m.link,l.thread FROM session_messages m JOIN session_links l ON l.id=m.link
-             WHERE l.state='bound' AND l.wake_endpoint=? AND m.state='queued'
+            SELECT m.id,m.link,l.thread,l.host,l.proof_hash,l.label FROM session_messages m JOIN session_links l ON l.id=m.link
+             WHERE l.state='bound' AND (l.wake_endpoint=? OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window')) AND m.state='queued'
                AND m.wake IN ('ready','busy','unavailable') AND m.retry_at<=?
                AND NOT EXISTS (SELECT 1 FROM session_messages prior WHERE prior.link=m.link
                      AND prior.rowid<m.rowid AND prior.state IN ('queued','received','offered'))
@@ -62,22 +91,34 @@ def dispatch_one(store):
         if not item:return
         db.execute("UPDATE session_messages SET wake='dispatching' WHERE id=?",(item["id"],))
         link.touch(db,item["link"])
-    outcome=invoke("notify",item["thread"])
+    if item["host"]=="WorkBuddy":
+        proof=window_proofs(store,item["link"],item["proof_hash"])
+        outcome=workbuddy("notify",proof,item["id"],item["label"])
+    else:
+        outcome=invoke("notify",item["thread"])
     if outcome=="not_loaded":outcome="unavailable"
     if outcome not in {"sent","busy","unavailable","uncertain"}:outcome="uncertain"
     with store.db() as db:
         db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
-                   (outcome,now+(12 if outcome=="busy" else 40),item["id"]))
+                   (outcome,now+(5 if item["host"]=="WorkBuddy" else 12 if outcome=="busy" else 40),item["id"]))
         link.touch(db,item["link"])
 
 
-def watch(store, stop):
-    while not stop.wait(1.5):
+def watch(store, stop, incoming=None):
+    while not stop.is_set():
+        if incoming is None:
+            if stop.wait(1.5):return
+        else:
+            incoming.wait(1.5)
+            incoming.clear()
+            if stop.is_set():return
         try:
             # Most workspaces never enable wake-up. Keep their shared DB read-only when idle.
             with store.db() as db:
-                enabled=db.execute("SELECT 1 FROM session_links WHERE state='bound' AND wake_endpoint=? LIMIT 1",
-                                   (endpoint(),)).fetchone()
+                enabled=db.execute("""SELECT 1 FROM session_messages m JOIN session_links l ON m.link=l.id
+                    WHERE m.state='queued' AND m.retry_at<=? AND l.state='bound'
+                    AND (l.wake_endpoint=? OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window')) LIMIT 1""",
+                    (time.time(),endpoint())).fetchone()
             if enabled:dispatch_one(store)
         except Exception:
             # A pending message remains readable through MCP even if the notification fails.

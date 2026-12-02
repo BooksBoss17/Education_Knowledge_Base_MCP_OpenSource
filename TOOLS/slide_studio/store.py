@@ -9,7 +9,9 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from deck import Conflict, apply_edits, asset_ids, check, uid, validate
+from authoring import scope_of
 import session_link
+import web_cache
 from equations import normalize, normalize_object
 
 
@@ -104,6 +106,7 @@ class Store:
             END;
             """)
             db.executescript(session_link.SCHEMA)
+            db.executescript(web_cache.SCHEMA)
 
     @contextmanager
     def db(self):
@@ -317,7 +320,7 @@ class Store:
             raise Conflict("幻灯片已更新，请重新确认删除")
         Store.log_change(db,key,"从库中删除")
         db.execute("DELETE FROM session_messages WHERE link IN (SELECT id FROM session_links WHERE deck=?)", (key,))
-        for table in ("session_links", "feedback", "requests", "opened_decks", "opened_sources",
+        for table in ("session_links", "model_connection_rooms", "editor_room_leases", "feedback", "requests", "opened_decks", "opened_sources",
                       "source_locations", "versions"):
             db.execute(f"DELETE FROM {table} WHERE deck=?", (key,))
         db.execute("DELETE FROM decks WHERE id=?", (key,))
@@ -466,7 +469,7 @@ class Store:
             return {"revision":meta["revision"], "position":len(undo),
                     "steps":["本次起点", *(labels[v] for v in revisions)]}
 
-    def transact(self, key, cmd, *, connection=None):
+    def transact(self, key, cmd, *, connection=None, authored=False):
         op = cmd["op"]
         req = cmd["request"]
         check(isinstance(req, str) and 0 < len(req) <= 100, "缺少请求 ID")
@@ -492,7 +495,7 @@ class Store:
             check(type(since) is int and 0 <= since <= rev, "无效的历史起点")
             result = {}
             if op == "edit":
-                cur = apply_edits(cur, self.version(db, key, base), cmd["edits"])
+                cur = apply_edits(cur, self.version(db, key, base), cmd["edits"], authored=authored)
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
                 redo.clear()
@@ -527,6 +530,7 @@ class Store:
                     if session_link.current_link(db, key, cmd["dockRoom"]):
                         raise Conflict("此对话框的连接已变更，请确认接收会话后再发送")
                 ctx = cmd["context"]
+                scope_of(ctx)
                 page = self.version(db, key, base)["slides"].get(ctx["slide"])
                 check(
                     page

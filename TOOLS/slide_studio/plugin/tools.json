@@ -74,7 +74,7 @@
   },
   {
     "name": "studio_session_reply",
-    "description": "Reply to a received item; optional page-scoped edits are applied atomically with the receipt. Default base is the original revision. If a field changed, inspect the latest page before explicitly rebasing. Retry with identical arguments.",
+    "description": "Reply to a received item. Edits apply atomically to its page, or across this deck only when the received context.scope is deck. Default base is the original revision; inspect conflicts before explicitly rebasing. Retry with identical arguments. 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -115,7 +115,7 @@
   },
   {
     "name": "studio_catalog",
-    "description": "List animation keys, transitions or interactive templates. Set section to effects, transitions or templates. Supply a template name to get editable HTML and defaults.",
+    "description": "Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -123,6 +123,9 @@
           "type": "string"
         },
         "name": {
+          "type": "string"
+        },
+        "id": {
           "type": "string"
         }
       },
@@ -161,12 +164,22 @@
   },
   {
     "name": "studio_create",
-    "description": "Start an empty presentation.",
+    "description": "Begin HTMLPPT authoring. Returns the real canvas and creative brief: plan sections and pages, then design HTML scenes before sequencing them. Optional width and height are canvas units.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "title": {
           "type": "string"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 10000
+        },
+        "height": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 10000
         }
       },
       "required": [
@@ -209,7 +222,7 @@
   },
   {
     "name": "studio_edit",
-    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. Follow the teacher's instructions for the slide. By default, use editable presets for text reveals and simple entrances. For a continuous demonstration, you can author self-contained HTML, SVG, Canvas or WebGL with JavaScript within the bounds of an object with type='component'. Put its markup in html and declare its action names in actions. Use a timeline step with effect='component', trigger='click', target and action. Handle the studio-action event in the component (event.detail is the action name). One Next step can animate multiple objects together and stop where the class should observe or predict. Use the slide timeline for playback of passive demonstrations. Add on-canvas controls when learners need to change conditions or manipulate the experiment.",
+    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. Self-contained HTML/SVG/Canvas/WebGL and inline JavaScript are supported in a component, including full-canvas scenes. Put code in html, scalar controls in parameters (window.studioParams), actions as an array of unique strings, e.g. ['推进']; each timeline action must match a declared string. Listen for window's 'studio-action' event (event.detail = action name); a slide step targets the component with effect='component', trigger='click', action, duration=0, delay=0. Back rebuilds the scene and replays earlier actions; design for replay, including user-generated measurements. Use presets for simple reveals when appropriate. Preserve native editable text and meaningful static evidence. 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
     "inputSchema": {
       "type": "object",
       "properties": {

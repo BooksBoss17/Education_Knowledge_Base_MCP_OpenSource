@@ -2,11 +2,13 @@
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import time
 
 from deck import Conflict, check, uid
+from authoring import brief, check_reply_scope, scope_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_links(
@@ -18,6 +20,8 @@ CREATE TABLE IF NOT EXISTS session_links(
 CREATE UNIQUE INDEX IF NOT EXISTS one_live_dock ON session_links(deck,room)
  WHERE state IN ('pairing','bound');
 CREATE INDEX IF NOT EXISTS link_workspace ON session_links(deck,room);
+CREATE TABLE IF NOT EXISTS model_connection_rooms(deck TEXT PRIMARY KEY, room TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS editor_room_leases(deck TEXT,room TEXT,client TEXT,pid INTEGER,seen REAL,PRIMARY KEY(deck,room));
 CREATE TABLE IF NOT EXISTS session_messages(
  id TEXT PRIMARY KEY, link TEXT NOT NULL REFERENCES session_links(id), request TEXT NOT NULL,
  payload_hash TEXT NOT NULL, message TEXT NOT NULL, context TEXT NOT NULL, base INTEGER NOT NULL,
@@ -53,6 +57,44 @@ def current_link(db, deck, room):
                       (deck, room)).fetchone()
 
 
+def editor_room(store, deck, client=None, previous=None):
+    """Reopen a saved binding without diverting a second open window's messages."""
+    if client is not None: validate_room(client)
+    if previous: validate_room(previous)
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        check(db.execute("SELECT 1 FROM decks WHERE id=?", (deck,)).fetchone(), "幻灯片不存在")
+        row = db.execute("SELECT room FROM model_connection_rooms WHERE deck=?", (deck,)).fetchone()
+        prior = [r[0] for r in db.execute("SELECT room FROM session_links WHERE deck=? AND state='bound' ORDER BY rowid DESC", (deck,))]
+        if row:
+            room=row[0]
+        else:
+            room=prior[0] if len(prior)==1 else secrets.token_hex(16)
+            db.execute("INSERT INTO model_connection_rooms VALUES(?,?)", (deck, room))
+        if client:
+            now=time.time()
+            db.execute("DELETE FROM editor_room_leases WHERE seen<?",(now-180,))
+            occupied={r[0] for r in db.execute("SELECT room FROM editor_room_leases WHERE deck=? AND client<>?",(deck,client))}
+            available=[item for item in prior if item not in occupied]
+            choices=[previous, available[0] if len(available)==1 else None, room]
+            room=next((x for x in choices if x and x not in occupied),None) or secrets.token_hex(16)
+            db.execute("INSERT OR REPLACE INTO editor_room_leases VALUES(?,?,?,?,?)",(deck,room,client,os.getpid(),now))
+        return {"room": room}
+
+def room_lease(store,deck,room,client,release=False):
+    validate_room(room);validate_room(client)
+    with store.db() as db:
+        if release:
+            db.execute("DELETE FROM editor_room_leases WHERE deck=? AND room=? AND client=?",(deck,room,client))
+        else:
+            db.execute("UPDATE editor_room_leases SET seen=? WHERE deck=? AND room=? AND client=?",(time.time(),deck,room,client))
+        return {}
+
+def release_editor_rooms(store):
+    with store.db() as db:
+        db.execute("DELETE FROM editor_room_leases WHERE pid=?",(os.getpid(),))
+
+
 def require_owner(db, deck, room, link):
     validate_room(room)
     row = current_link(db, deck, room)
@@ -69,8 +111,9 @@ def authorize(db, credential):
     return row
 
 
-def issue(store, deck, room):
+def issue(store, deck, room, notify_host=""):
     validate_room(room)
+    check(notify_host in ("","workbuddy"),"不支持的窗口通知方式")
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         check(db.execute("SELECT 1 FROM decks WHERE id=?", (deck,)).fetchone(), "幻灯片不存在")
@@ -82,8 +125,8 @@ def issue(store, deck, room):
         raw = secrets.token_hex(6).upper()
         code = "CP-" + "-".join(raw[i:i+4] for i in range(0, 12, 4))
         key, deadline = uid(), int(time.time()) + TTL
-        db.execute("INSERT INTO session_links(id,deck,room,state,code_hash,expires) VALUES(?,?,?,'pairing',?,?)",
-                   (key, deck, room, digest(code), deadline))
+        db.execute("INSERT INTO session_links(id,deck,room,state,code_hash,expires,wake_endpoint) VALUES(?,?,?,'pairing',?,?,?)",
+                   (key, deck, room, digest(code), deadline,"workbuddy:window" if notify_host else ""))
         return {"link": key, "code": code, "expires": deadline}
 
 
@@ -97,10 +140,11 @@ def pair(store, code, host, label="", thread=""):
         row = db.execute("SELECT id,deck FROM session_links WHERE code_hash=? AND state='pairing' AND expires>?",
                          (digest(code.strip().upper()), int(time.time()))).fetchone()
         check(row, "配对码已使用、过期、作废或不属于此工作区")
-        db.execute("UPDATE session_links SET state='bound',proof_hash=code_hash,code_hash=NULL,token_hash=?,host=?,label=?,thread=?,version=version+1 WHERE id=?",
-                   (digest(token), host, label.strip(), thread.strip(), row["id"]))
+        db.execute("""UPDATE session_links SET state='bound',proof_hash=code_hash,code_hash=NULL,token_hash=?,host=?,label=?,thread=?,
+                   wake_endpoint=CASE WHEN ?='WorkBuddy' THEN wake_endpoint ELSE '' END,version=version+1 WHERE id=?""",
+                   (digest(token), host, label.strip(), thread.strip(),host,row["id"]))
         return {"link": row["id"], "deck": row["deck"], "credential": token, "delivery": "mcp_wait",
-                "next": "Keep the credential in this chat. Call studio_session_receive, then studio_session_ack and studio_session_reply."}
+                "next": "Keep the credential in this chat. Finish this turn. On a Keye notification, receive once with timeout 0, acknowledge, then reply with any edits."}
 
 
 def disconnect(store, deck, room, link):
@@ -110,6 +154,12 @@ def disconnect(store, deck, room, link):
         db.execute("UPDATE session_links SET state='revoked',token_hash=NULL,code_hash=NULL,version=version+1 WHERE id=?", (link,))
         db.execute("UPDATE session_messages SET state='cancelled' WHERE link=? AND state IN ('queued','offered','received')", (link,))
     return {}
+
+def disconnect_saved(store,deck,link):
+    with store.db() as db:
+        row=db.execute("SELECT room FROM session_links WHERE deck=? AND id=? AND state='bound'",(deck,link)).fetchone()
+    check(row is not None,"这条会话已断开")
+    return disconnect(store,deck,row[0],link)
 
 
 def recover(store, deck, room, link):
@@ -136,7 +186,7 @@ def status(store, deck, room, since=None, include_recoverable=False):
         result = {"marker": marker, "link": None if not live else {
             k: live[k] for k in ("id","state","expires","host","label","thread")}}
         if live:
-            result["link"]["wakeEnabled"] = bool(live["wake_endpoint"])
+            result["link"]["wakeEnabled"] = bool(live["wake_endpoint"]) and (live["wake_endpoint"]!="workbuddy:window" or live["host"]=="WorkBuddy")
         if marker != since:
             messages = db.execute("""
                 SELECT m.id,m.state,m.message,m.reply,m.context,m.base,m.wake,l.host,l.label FROM session_messages m
@@ -176,9 +226,12 @@ def send(store, deck, room, link, request, message, base, context):
         check(type(step) is int and step >= 0, "无效的播放步")
         check(region is None or (isinstance(region,list) and len(region)==4 and all(type(n) in (int,float) and math.isfinite(n) for n in region) and min(region[2:])>=0), "无效的框选坐标")
         ctx = {"slide":slide_id,"selection":selected,"step":step,"region":region,"pageNumber":doc["order"].index(slide_id)+1}
+        scope = scope_of(context)
+        if scope != "page":
+            ctx["scope"] = scope
         fid = uid()
         db.execute("INSERT INTO session_messages(id,link,request,payload_hash,message,context,base,state,retry_at) VALUES(?,?,?,?,?,?,?,'queued',?)",
-                   (fid,link,request,key_hash,message,packed(ctx),base,time.time()+2))
+                     (fid,link,request,key_hash,message,packed(ctx),base,time.time()+(0 if row["wake_endpoint"] else 2)))
         touch(db,link)
         return {"id":fid}
 
@@ -215,7 +268,13 @@ def receive(store, credential, timeout=20, stop=None):
                     obj = page["elements"][i]
                     data = {k:obj[k] for k in ("name","type","x","y","w","h") if k in obj}
                     summary.append({"id":i,**data,"text":obj.get("text","")[:2000]})
-                return {"status":"message","feedbackId":m["id"],"link":binding["id"],"deck":binding["deck"],
+                authoring = {}
+                scope = scope_of(ctx)
+                if scope != "page":
+                    authoring["authoring"] = brief(doc, scope)
+                if scope == "deck":
+                    authoring["pages"] = [{"id":i,"title":doc["slides"][i]["title"]} for i in doc["order"]]
+                return {**authoring,"status":"message","feedbackId":m["id"],"link":binding["id"],"deck":binding["deck"],
                         "title":doc["title"],"revision":m["base"],"pageTitle":page["title"],
                         "canvas":[doc["width"],doc["height"]],"context":ctx,"objects":summary,
                         "objectCount":len(ids),"message":m["message"],"redelivery":m["state"]!="queued"}
@@ -252,14 +311,12 @@ def reply(store, credential, feedback_id, reply, outcome="resolved", edits=None,
             if m["reply_hash"]!=signature: raise Conflict("此留言已经以另一回执完成")
             return json.loads(m["result"])
         check(m["state"] in {"offered","received"}, "请先领取该留言")
-        slide=json.loads(m["context"])["slide"]
-        check(all(isinstance(e,dict) and isinstance(e.get("path"),list) and len(e["path"])>=3
-                  and e["path"][:2]==["slides",slide] for e in edits), "编辑超出留言对应的页面")
+        check_reply_scope(json.loads(m["context"]), edits)
         revision=db.execute("SELECT revision FROM decks WHERE id=?", (b["deck"],)).fetchone()[0]
         if edits:
             cmd=dict(op="edit",actor=b["label"] or b["host"],base=m["base"] if base is None else base,
                      request="bound-"+feedback_id,edits=edits)
-            revision=store.transact(b["deck"],cmd,connection=db)["revision"]
+            revision=store.transact(b["deck"],cmd,connection=db,authored=True)["revision"]
         result={"feedbackId":feedback_id,"state":outcome,"revision":revision}
         db.execute("UPDATE session_messages SET state=?,reply=?,reply_hash=?,result=? WHERE id=?",
                    (outcome,reply,signature,packed(result),feedback_id))

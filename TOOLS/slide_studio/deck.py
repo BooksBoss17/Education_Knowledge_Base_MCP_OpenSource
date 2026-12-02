@@ -264,7 +264,7 @@ def add_element(page, obj, key=None):
     return key
 
 
-def apply_edits(current, base, edits):
+def apply_edits(current, base, edits, *, authored=False):
     check(isinstance(edits, list) and 0 < len(edits) <= 2000, "需要 1–2000 个编辑操作")
     draft, prior = copy.deepcopy(current), copy.deepcopy(base)
     for op in edits:
@@ -297,4 +297,4 @@ def apply_edits(current, base, edits):
             a[key] = copy.deepcopy(op["value"])
             b[key] = copy.deepcopy(op["value"])
     validate(draft)
-    return normalize(draft,current)
+    return normalize(draft,current,authored=authored)

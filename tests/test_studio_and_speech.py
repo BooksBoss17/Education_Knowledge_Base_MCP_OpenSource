@@ -42,7 +42,11 @@ def test_studio_public_stdio(tmp_path):
             assert len(names) == len(set(names)) == 32
             assert sum(name.startswith("studio_") for name in names) == 14
             call("studio_catalog")
-            deck = call("studio_create", title="Public Studio Test")["id"]
+            created = call("studio_create", title="Public Studio Test", width=900, height=600)
+            deck = created["id"]
+            guide = call("studio_catalog", section="authoring", id=deck)
+            assert guide == created["authoring"] and guide["canvas"] == {"width":900,"height":600}
+            assert "<m:f>" in guide["formulaExample"]["omml"]
             assert call("studio_inspect", id=deck)
             call("studio_export", id=deck, directory=str(workspace))
             exported = workspace/"Public Studio Test.html"

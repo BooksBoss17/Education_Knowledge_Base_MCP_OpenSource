@@ -1,6 +1,7 @@
 """Canonical Office Math payload for editable presentation equations."""
 import re
 from functools import lru_cache
+from html.parser import HTMLParser
 from xml.etree import ElementTree as ET
 
 NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -145,6 +146,85 @@ def is_omml(text):
         return False
 
 
+OMML_RULE = (
+    "所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），"
+    f"在 m:oMath 根元素声明 xmlns:m=\"{NS}\"；"
+    "分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、"
+    "图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，"
+    "动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。"
+)
+
+# These are explicit math notations and simple standalone equations. Ordinary
+# prose, URLs, unit labels and program arithmetic remain legitimate content.
+LATEX_MARK = re.compile(r"\\(?:[dt]?frac|sqrt)\s*[\[{]|\\\(|\\\[|\$\$[^$]+\$\$|\$[^$\n]*[=^_/][^$\n]*\$")
+EQUALITY = re.compile(r"\s*[^\W\d_](?:[_₀-₉]\w*)?\s*=\s*[\w\s+\-−*/×÷^√().{}²³⁴⁵⁶⁷⁸⁹]+\s*")
+INLINE_FRACTION = re.compile(r"(?<![\w?&/])[A-Za-zα-ωΑ-Ω]\s*=\s*[√(]*[A-Za-zα-ωΑ-Ω\d().^+\-* ]{1,64}/\s*[A-Za-zα-ωΑ-Ω\d(]")
+FRACTION_TEXT = re.compile(r"(?<!\w)(?:[^\W\d_]|\d+|\))\s*/\s*(?:[^\W\d_](?!\w)|\d+|\()")
+SIMPLE_FRACTION = re.compile(r"\s*(?:[a-zα-ω]|\d+)\s*/\s*(?:[a-zα-ω]|\d+)\s*")
+UNIT_OR_MONTH = re.compile(r"(?:m/s|g/l|g/L|l/s|L/s|g/s|m/h|J/s|N/m|[12]\d{3}/(?:0?[1-9]|1[0-2]))")
+
+
+class FormulaFormatError(ValueError):
+    """An identifiable display formula does not use the author's OMML contract."""
+
+
+def check_display_text(text):
+    if UNIT_OR_MONTH.fullmatch(text.strip()):
+        return
+    if (LATEX_MARK.search(text) or EQUALITY.fullmatch(text) or INLINE_FRACTION.search(text) or SIMPLE_FRACTION.fullmatch(text)
+            or re.search(r"<(?:math\b|m:oMath\b)", text, re.I)):
+        raise FormulaFormatError("请用原生 formula 对象或组件 OMML 公式展示数学表达式；分式使用 m:f、m:num、m:den")
+
+
+def check_omml(markup):
+    if not isinstance(markup, str) or not is_omml(markup):
+        raise FormulaFormatError("omml 必须是包含 Office Math 命名空间的 m:oMath 或 m:oMathPara")
+    root = ET.fromstring(markup)
+    ns = {"m": NS}
+    for f in root.iter(f"{{{NS}}}f"):
+        for key in ("num", "den"):
+            items = f.findall("m:" + key, ns)
+            if len(items) != 1 or not any((t.text or "").strip() for t in items[0].iter(f"{{{NS}}}t")):
+                raise FormulaFormatError("OMML 分式必须在 m:num 和 m:den 中分别填写分子和分母")
+        style = f.find("m:fPr/m:type", ns)
+        if style is not None and style.get(f"{{{NS}}}val", "bar") != "bar":
+            raise FormulaFormatError("请用带横线的上下分式（m:f 的默认 bar 样式）")
+    for node in root.iter(f"{{{NS}}}t"):
+        text = node.text or ""
+        if UNIT_OR_MONTH.fullmatch(text.strip()):
+            continue
+        if LATEX_MARK.search(text) or FRACTION_TEXT.search(text) or text.strip() == "/":
+            raise FormulaFormatError("OMML 中的分式须用 m:f、m:num 和 m:den，不能把斜杠分式直接放在 m:t 中")
+    if any(node.tag.rsplit("}", 1)[-1] == "mfrac" for node in root.iter()):
+        raise FormulaFormatError("请把 MathML 的 mfrac 转为 OMML 的 m:f")
+    return root
+
+
+class ComponentMath(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ignore = []
+        self.omml_script = False
+
+    def handle_starttag(self, name, attrs):
+        if name in ("pre", "code", "script", "style", "textarea"):
+            self.omml_script = name == "script" and not self.ignore and dict(attrs).get("type") == "application/omml+xml"
+            self.ignore.append(name)
+        elif not self.ignore and name in ("math", "m:omath", "m:omathpara"):
+            raise FormulaFormatError("互动场景请用 application/omml+xml 公式块或 studioFormula(omml)")
+
+    def handle_endtag(self, name):
+        if self.ignore and self.ignore[-1] == name:
+            self.ignore.pop()
+            self.omml_script = False
+
+    def handle_data(self, data):
+        if self.omml_script:
+            check_omml(data.strip())
+        elif not self.ignore:
+            check_display_text(data)
+
+
 def input_for_omml(node):
     """Give imported elementary equations editable linear notation; retain the original XML separately."""
     def linear(item):
@@ -179,9 +259,34 @@ def normalize_object(obj, old=None):
         obj["omml"] = office_math(obj["text"])
 
 
-def normalize(deck, previous=None):
+def normalize(deck, previous=None, *, authored=False):
     for page_id, slide in deck["slides"].items():
         old = (previous or {}).get("slides", {}).get(page_id, {}).get("elements", {})
         for key,obj in slide["elements"].items():
-            normalize_object(obj, old.get(key))
+            prior = old.get(key, {})
+            if not authored:
+                normalize_object(obj, prior)
+                continue
+            kind = obj.get("type")
+            changed = kind != prior.get("type") or obj.get("text") != prior.get("text")
+            changed_math = changed or obj.get("omml") != prior.get("omml")
+            if kind == "formula" and changed_math and "omml" in obj and obj["omml"] != prior.get("omml"):
+                math = check_omml(obj["omml"])
+                if not obj.get("text") or obj.get("text") == prior.get("text"):
+                    obj["text"] = input_for_omml(math)
+            normalize_object(obj, prior)
+            if kind == "formula" and changed_math:
+                math = check_omml(obj["omml"])
+                source = obj["text"].strip()
+                if (not source.startswith("<") and not UNIT_OR_MONTH.fullmatch(source)
+                        and (r"\frac" in source or FRACTION_TEXT.search(source))
+                        and math.find(".//m:f", {"m":NS}) is None):
+                    raise FormulaFormatError("公式输入含有分式，请在 OMML 中提供对应的 m:f 结构")
+            elif changed and kind in {"text", "rect", "ellipse", "line", "arrow", "table", "chart"}:
+                for label in re.split(r"[\n\t]", obj["text"]):
+                    check_display_text(label)
+            elif kind == "component" and (kind != prior.get("type") or obj["html"] != prior.get("html")):
+                parser = ComponentMath()
+                parser.feed(obj["html"])
+                parser.close()
     return deck

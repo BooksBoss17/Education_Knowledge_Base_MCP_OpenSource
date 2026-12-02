@@ -3,39 +3,6 @@ window.Classpage = (() => {
   const el = (tag, cls) =>
     Object.assign(document.createElement(tag), { className: cls || "" });
   const initialStyles = new WeakMap();
-  function officeFormula(xml) {
-    const ns = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-    const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
-    if (root.namespaceURI !== ns) return null;
-    const math = (name, ...children) => {
-      const node = document.createElementNS("http://www.w3.org/1998/Math/MathML", name);
-      node.append(...children);
-      return node;
-    };
-    function convert(node) {
-      const name = node.localName;
-      const kids = [...node.children].filter(n => n.namespaceURI === ns && !n.localName.endsWith("Pr"));
-      const part = key => {
-        const child = kids.find(n => n.localName === key);
-        return child ? convert(child) : math("mrow");
-      };
-      const prop = (key, fallback) => node.firstElementChild?.localName === name+"Pr"
-        ? node.firstElementChild.getElementsByTagNameNS(ns,key)[0]?.getAttributeNS(ns,"val") ?? fallback : fallback;
-      if (name === "t") return math("mtext",node.textContent);
-      if (name === "f") return math("mfrac",part("num"),part("den"));
-      if (name === "rad") return prop("degHide","0") === "1" || !part("deg").textContent
-        ? math("msqrt",part("e")) : math("mroot",part("e"),part("deg"));
-      if (name === "sSup") return math("msup",part("e"),part("sup"));
-      if (name === "sSub") return math("msub",part("e"),part("sub"));
-      if (name === "sSubSup") return math("msubsup",part("e"),part("sub"),part("sup"));
-      if (name === "limUpp" || name === "limLow") return math(name === "limUpp" ? "mover" : "munder",part("e"),part("lim"));
-      if (name === "d") return math("mrow",math("mo",prop("begChr","(")),...kids.map(convert),math("mo",prop("endChr",")")));
-      if (name === "nary") return math("mrow",math("munderover",math("mo",prop("chr","∫")),part("sub"),part("sup")),part("e"));
-      if (name === "mr") return math("mtr",...kids.map(n => math("mtd",convert(n))));
-      return math(name === "m" ? "mtable" : "mrow", ...kids.map(convert));
-    }
-    return math("math",convert(root));
-  }
   function formula(text) {
     if (!text.trimStart().startsWith("<math")) return null;
     const tree = new DOMParser().parseFromString(text, "application/xml");
@@ -142,7 +109,7 @@ window.Classpage = (() => {
         face.textContent = obj.text;
         if (obj.type === "formula") {
           face.style.fontFamily = '"Cambria Math",serif';
-          const math = obj.omml ? officeFormula(obj.omml) : formula(obj.text);
+          const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
           if (math) face.replaceChildren(math);
           if (!obj.text.trim() && !math?.textContent) face.classList.add("empty-equation");
         }
@@ -169,10 +136,13 @@ window.Classpage = (() => {
     live = false,
     wheelNavigation = false,
     editWebPage = false,
+    scope = null,
   ) {
     const interactive = live || editWebPage;
     const oldFrame = canvas.querySelector(":scope > .web-page-frame");
+    const cacheScope=interactive && scope && slide.webPage ? {...scope,asset:slide.webPage} : null;
     const reuse = slide.webPage && oldFrame?.dataset.asset === slide.webPage &&
+      oldFrame.dataset.cacheScope === (cacheScope?JSON.stringify(cacheScope):"") &&
       canvas.classList.contains("adaptive-web-page") === interactive;
     if (reuse) {
       for (const node of [...canvas.children]) if (node !== oldFrame) node.remove();
@@ -180,7 +150,7 @@ window.Classpage = (() => {
     styleCanvas(canvas, deck, slide, assetURL);
     if (slide.webPage) {
       canvas.classList.toggle("adaptive-web-page",interactive);
-      if (!reuse) canvas.append(StudioComponent.webPage(slide,assetURL,interactive,wheelNavigation));
+      if (!reuse) canvas.append(StudioComponent.webPage(slide,assetURL,interactive,wheelNavigation,cacheScope));
     }
     for (const id of slide.order) {
       const box = renderObject(slide.elements[id], assetURL, live, wheelNavigation);
@@ -454,7 +424,8 @@ window.Classpage = (() => {
           stage.insertBefore(canvas, notes);
         }
       }
-      if (change || instant) mount(canvas, deck, current(), assetURL, true, true);
+      if (change || instant) mount(canvas, deck, current(), assetURL, true, true, false,
+        opts.deckId?{deck:opts.deckId,page:deck.order[page]}:null);
       const scale = fit(canvas, stage, deck);
       if (change || instant) ink.mount(canvas, deck.order[page], scale);
       notes.textContent = current().notes || current().title;

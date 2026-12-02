@@ -20,10 +20,12 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
 from deck import Conflict, apply_edits, blank, check, uid
+from authoring import brief, canvas
 from example import example
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
 from store import Store, dump
 import session_link
+import web_cache
 import codex_notify
 from motion import CATALOG, player_script, templates
 
@@ -146,6 +148,9 @@ def record_open_source(store, key, name, header):
 def agent_call(store, name, args):
     if name == "catalog":
         section = args.get("section", "effects")
+        if section == "authoring":
+            deck = store.state(args["id"])["deck"] if args.get("id") else blank("")
+            return brief(deck)
         if section == "templates":
             return [t if args.get("name") == t["name"] else {"name": t["name"], "actions": t["actions"]}
                     for t in templates(store if args.get("name") else None) if not args.get("name") or args["name"] == t["name"]]
@@ -157,12 +162,16 @@ def agent_call(store, name, args):
     if name == "library":
         return store.library()
     if name == "create":
-        return {"id": store.create(blank(args["title"]),actor="新建")}
+        deck = blank(args["title"])
+        for axis in ("width", "height"):
+            if axis in args:
+                deck[axis] = args[axis]
+        return {"id": store.create(deck, actor="新建"), "authoring": brief(deck)}
     if name == "import":
         return {"id": import_path(store, args["path"])}
     key = args["id"]
     if name == "edit":
-        return store.transact(key, args["command"])
+        return store.transact(key, args["command"], authored=True)
     if name == "package":
         from package_deck import package
 
@@ -209,10 +218,12 @@ def agent_call(store, name, args):
         return {
             "revision": state["revision"],
             "slide": state["deck"]["slides"][args["slide"]],
+            "canvas": canvas(state["deck"]),
         }
     return {
         "revision": state["revision"],
         "title": state["deck"]["title"],
+        "canvas": canvas(state["deck"]),
         "pages": [
             {"id": s, "title": state["deck"]["slides"][s]["title"]}
             for s in state["deck"]["order"]
@@ -266,6 +277,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/workspace.js",
             "/file-changes.css",
             "/session-dock.js",
+            "/web-storage.js",
             "/player.js",
             "/player.css",
             "/show.html",
@@ -287,6 +299,21 @@ class HTTP(BaseHTTPRequestHandler):
                     ".png": "image/png",
                 }[p.suffix],
             )
+            return
+        # The opaque child has no access to the editor cookie. Its short-lived
+        # capability authorizes only this page's cache, never an editor operation.
+        cache_route=web_cache.ROUTE.fullmatch(path) if write else None
+        if cache_route:
+            scope=cache_route.groups()[:3]
+            if self.headers.get("Origin")!="null" or not hmac.compare_digest(
+                    cache_route[4],web_cache.signature(self.server.token,scope)):
+                self.send(403,{"error":"缓存授权无效"})
+                return
+            length=int(self.headers.get("Content-Length","0"))
+            check(0<length<=6*web_cache.QUOTA+1024, "缓存请求大小无效")
+            command=json.loads(self.rfile.read(length))
+            check(isinstance(command,dict), "缓存请求无效")
+            self.send(200,web_cache.apply(store,scope,command),headers={"Access-Control-Allow-Origin":"null"})
             return
         if write:
             check(
@@ -335,6 +362,10 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             args = json.loads(data or b"{}")
+            if path=="/api/web-cache/open":
+                grant=web_cache.open_page(store,self.server.token,**args)
+                self.send(200,json.dumps(grant,ensure_ascii=True,separators=(",",":")).encode("ascii"))
+                return
             if path in {"/api/save-as-native","/api/save-working"}:
                 from save_as import save_working_file
                 if path == "/api/save-as-native":
@@ -374,6 +405,9 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200,{})
                 return
             dock_actions = {
+                "/api/session/room": session_link.editor_room,
+                "/api/session/lease": session_link.room_lease,
+                "/api/session/disconnect-saved": session_link.disconnect_saved,
                 "/api/session/status": session_link.status,
                 "/api/session/issue": session_link.issue,
                 "/api/session/disconnect": session_link.disconnect,
@@ -382,11 +416,18 @@ class HTTP(BaseHTTPRequestHandler):
                 "/api/session/wake": codex_notify.configure,
             }
             if path in dock_actions:
-                self.send(200, dock_actions[path](store, **args))
+                result=dock_actions[path](store, **args)
+                if path=="/api/session/send":
+                    self.server.incoming_feedback.set()
+                self.send(200,result)
                 return
             if path == "/api/session/config":
-                self.send(200, {"mcpServers": {"classpage": {"command": sys.executable, "args": [
-                    "-B","-X","utf8",str(Path(__file__).resolve()),"--home",str(store.path.parent.resolve()),"mcp"]}}})
+                config={"mcpServers": {"classpage": {"command": sys.executable, "args": [
+                    "-B","-X","utf8",str(Path(__file__).resolve()),"--home",str(store.path.parent.resolve()),"mcp"]}}}
+                installed=Path(__file__).resolve().parent.parent/"setup/agents.py"
+                normal_home=Path(os.environ.get("LOCALAPPDATA",Path.home()))/"ClasspageStudio"
+                available=bool(self.server.save_secret and installed.is_file() and store.path.parent.resolve()==normal_home.resolve())
+                self.send(200,{"config":config,"canConfigure":available} if args.get("details") else config)
                 return
             if path == "/api/workspace-options":
                 self.send(200, store.workspace_options(args))
@@ -712,7 +753,8 @@ def main():
     server.store = store
     server.presentation_file, server.presentation_digest, server.presentation_key = source, digest, target
     wake_stop = threading.Event()
-    wake_worker = threading.Thread(target=codex_notify.watch, args=(store, wake_stop), daemon=True)
+    server.incoming_feedback=threading.Event()
+    wake_worker = threading.Thread(target=codex_notify.watch, args=(store, wake_stop, server.incoming_feedback), daemon=True)
     wake_worker.start()
     server.token = secrets.token_urlsafe(32)
     server.save_secret = secrets.token_urlsafe(32) if args.desktop else None
@@ -736,7 +778,9 @@ def main():
         server.serve_forever()
     finally:
         wake_stop.set()
+        server.incoming_feedback.set()
         wake_worker.join(timeout=10)
+        session_link.release_editor_rooms(store)
         if server.worker_stop:
             server.worker_stop.set()
         server.server_close()

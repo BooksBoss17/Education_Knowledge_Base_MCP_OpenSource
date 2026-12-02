@@ -8,6 +8,7 @@ import threading
 import session_link
 
 from authoring import ANIMATION_GUIDANCE
+from equations import OMML_RULE
 
 STR = {"type": "string"}
 
@@ -35,17 +36,17 @@ TOOLS = {
         props({"credential": STR, "feedback_id": STR}, ["credential","feedback_id"]),
     ),
     "session_reply": (
-        "Reply to a received item; optional page-scoped edits are applied atomically with the receipt. Default base is the original revision. If a field changed, inspect the latest page before explicitly rebasing. Retry with identical arguments.",
+        "Reply to a received item. Edits apply atomically to its page, or across this deck only when the received context.scope is deck. Default base is the original revision; inspect conflicts before explicitly rebasing. Retry with identical arguments. " + OMML_RULE,
         props({"credential":STR,"feedback_id":STR,"reply":STR,"outcome":{"type":"string","enum":["resolved","needs_input"]},
                "base":{"type":"integer","minimum":0},"edits":{"type":"array","items":{"type":"object"}}}, ["credential","feedback_id","reply"]),
     ),
-    "catalog": ("List animation keys, transitions or interactive templates. Set section to effects, transitions or templates. Supply a template name to get editable HTML and defaults.", props({"section": STR, "name": STR}, [])),
+    "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
     "library": ("List locally editable presentations.", props({}, [])),
     "inspect": (
         "Inspect page list or a single slide, stable object IDs, ordered steps and revision.",
         props({"id": STR, "slide": STR}, ["id"]),
     ),
-    "create": ("Start an empty presentation.", props({"title": STR}, ["title"])),
+    "create": ("Begin HTMLPPT authoring. Returns the real canvas and creative brief: plan sections and pages, then design HTML scenes before sequencing them. Optional width and height are canvas units.", props({"title": STR, "width":{"type":"number","minimum":20,"maximum":10000}, "height":{"type":"number","minimum":20,"maximum":10000}}, ["title"])),
     "import": (
         "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
         props({"path": STR}, ["path"]),
@@ -55,7 +56,7 @@ TOOLS = {
         props({"id": STR}, ["id"]),
     ),
     "edit": (
-        "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. " + ANIMATION_GUIDANCE,
+        "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. " + ANIMATION_GUIDANCE + " " + OMML_RULE,
         props({"id": STR, "command": {"type": "object"}}, ["id", "command"]),
     ),
     "export": (
@@ -145,7 +146,8 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.5.0"}}
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.6.1"},
+                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":
