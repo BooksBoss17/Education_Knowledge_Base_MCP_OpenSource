@@ -139,6 +139,11 @@ def test_clean_windows_install_both_hosts_and_first_file(tmp_path):
     assert ds[0]["config"]=={"keep":2} and spec["args"]==wb["args"]
     assert calls(wb,env,[("knowledge_workspace",{"action":"inspect"})])[0]["workspace"]==str(workspace)
     assert calls(spec,env,[("knowledge_workspace",{"action":"inventory"})])[0]["workspace"]==str(workspace)
+    tools=rpc(spec,env,[("initialize",{}),("tools/list",{})])[1]["tools"]
+    action=next(tool for tool in tools if tool["name"]=="knowledge_workspace")["inputSchema"]["properties"]["action"]
+    assert "summary" in action["enum"]
+    stats=calls(wb,env,[("knowledge_workspace",{"action":"summary"})])[0]
+    assert stats["total_files"]==0 and stats["internal_metadata"]["total_files"]>=1
     created=calls(spec,env,[("studio_create",{"title":"我的第一次演示"})])[0]
     key=created["id"];pg=created["authoring"]["slideExample"];edits=[]
     for i,title in enumerate(["认识资料库","查看现有资料","下一步计划"],1):

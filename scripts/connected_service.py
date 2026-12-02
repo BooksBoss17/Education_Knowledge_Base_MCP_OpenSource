@@ -14,9 +14,9 @@ from stdio_transport import serve_stdio
 from workspace_manager import WorkspaceManager
 
 BASIC_NAMES = {"studio_library", "studio_create", "studio_inspect", "studio_catalog", "studio_edit", "studio_export"}
-WORKSPACE = {"name": "knowledge_workspace", "description": "Inspect this knowledge workspace or list its files.",
+WORKSPACE = {"name": "knowledge_workspace", "description": "Use inspect for setup, summary for live counts by child folder and extension, inventory for a sorted file page. Use prefix to drill down. Both scans exclude root tmp and separate internal metadata.",
              "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-                 "action": {"enum": ["inspect","inventory"]}, "prefix": {"type":"string"},
+                 "action": {"enum": ["inspect","summary","inventory"]}, "prefix": {"type":"string"},
                  "offset":{"type":"integer","minimum":0}, "limit":{"type":"integer","minimum":1,"maximum":200}}}}
 TOOLS = [WORKSPACE, *(tool for tool in studio.SCHEMAS if tool["name"] in BASIC_NAMES)]
 INSTRUCTIONS = ("基础安装已就绪。先在本聊天实际调用 knowledge_workspace(action='inspect')，再向用户报告返回的目录。"
@@ -36,8 +36,8 @@ class BasicService:
             return studio.call(self, name, args)
         if name != "knowledge_workspace":
             raise ValueError("基础安装提供资料查看与演示制作；文档识别需要配置进阶服务。")
-        if args.get("action", "inspect") not in ("inspect", "inventory"):
-            raise ValueError("基础模式支持 inspect 和 inventory")
+        if args.get("action", "inspect") not in ("inspect", "summary", "inventory"):
+            raise ValueError("基础模式支持 inspect、summary 和 inventory")
         value = self.workspace_manager.call(**args)
         value["installation_mode"] = "basic"
         return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False)}]}

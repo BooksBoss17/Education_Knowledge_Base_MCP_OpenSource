@@ -17,6 +17,14 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.15.5**，发行版 **0.15.9**。
 
+## 知识库目录与文件统计
+
+询问“我的库里有多少资料”时调用 `knowledge_workspace(action="summary")`。它按磁盘现状列出直接子目录（包括空目录）、各子树的文件和目录总数、当前层直属文件数，以及所选范围各扩展名的文件数。结果里的每个目录行包含该目录自身，总计中的目录数不含所选起点。设置 `prefix` 可逐级查看，例如 `{"action":"summary","prefix":"KNOWLEDGE_BASE/TEXTBOOKS"}`。文件数是磁盘上的文件条目数，盘点也会统计图片和索引文件；题目数、教材册数需要查询对应业务记录。
+
+需要文件名时用 `inventory`，沿用相对路径排序。两个动作都支持 `offset`、`limit` 和 `next_offset`，分别给子目录或文件分页。每次请求重新盘点，增删文件后重新从第一页查询。根目录的 `tmp` 整棵跳过；业务目录内自建的同名文件夹照常计数。根 `.education-mcp` 的内部文件和目录数量单列在 `internal_metadata`，不列内部文件名。在子目录查询时此字段为空。根级文件计入总数，且单列在 `direct_files`。
+
+`complete=false` 表示有链接跳过、目录不可读或扫描中出现错误；此时给用户说明覆盖范围。子目录行也标记是否完整，无法读取的目录会标为部分统计。返回错误及跳过链接的总数和各自最多 100 条样例。盘点只读取文件系统元数据。连接时使用的 `inspect` 仍只核对已配置的框架目录。
+
 ## 可页 1.6.1 与语音提供方
 
 可页 1.6.1 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，并与同机操作台的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)

@@ -1,10 +1,14 @@
 """Idempotent workspace bootstrap, inspect-only checks and explicit additive repair."""
 from collections import Counter
 from pathlib import Path, PurePosixPath
+from contextlib import closing
+from heapq import nsmallest
+from itertools import chain
 import csv
 import io
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import uuid
@@ -66,21 +70,27 @@ def gpu_used_mib(device):
     return int(result.stdout.strip())
 
 
+def relative_parts(value):
+    reserved = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+    if not isinstance(value, str) or not value:
+        raise ValueError('Invalid relative directory name')
+    parts = value.replace('\\', '/').split('/')
+    if any(not p or p in {'.', '..'} or p.rstrip(' .') != p or any(c in p for c in ':*?"<>|')
+           or any(ord(c) < 32 for c in p) or p.split('.')[0].upper() in reserved for p in parts):
+        raise ValueError('Directory must be a safe relative path')
+    if parts[0].casefold() == STATE_DIR:
+        raise ValueError('Workspace metadata is reserved')
+    return parts
+
+
 def directory_paths(values):
     if not isinstance(values, list) or len(values) > 1000:
         raise ValueError('Expected at most 1000 relative directory names')
     paths = set(PROTECTED)
-    reserved = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
     for value in values:
         if not isinstance(value, str) or not value or len(value) > 240:
             raise ValueError('Invalid relative directory name')
-        value = value.replace('\\', '/')
-        parts = value.split('/')
-        if any(not p or p in {'.', '..'} or p.rstrip(' .') != p or any(c in p for c in ':*?"<>|')
-               or any(ord(c) < 32 for c in p) or p.split('.')[0].upper() in reserved for p in parts):
-            raise ValueError('Directory must be a safe relative path')
-        if parts[0].casefold() == STATE_DIR:
-            raise ValueError('Workspace metadata is reserved')
+        parts = relative_parts(value)
         for i in range(1, len(parts) + 1):
             paths.add('/'.join(parts[:i]))
     folded = {}
@@ -98,6 +108,137 @@ def atomic_json(path, value):
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def ordered_page(rows, offset, limit):
+    """Rows have a unique relative path first. Bound memory even on distant pages."""
+    if offset + limit <= 4096:
+        return nsmallest(offset + limit, rows)[offset:]
+    # An unnamed SQLite database is private to this request and removed on close.
+    with closing(sqlite3.connect('')) as database:
+        database.execute('CREATE TABLE page(path BLOB PRIMARY KEY, files INTEGER, dirs INTEGER, complete INTEGER) WITHOUT ROWID')
+        database.executemany('INSERT INTO page VALUES (?, ?, ?, ?)',
+                             ((p.encode('utf8','surrogatepass'), f, d, ok) for p, f, d, ok in rows))
+        records = database.execute('SELECT * FROM page ORDER BY path LIMIT ? OFFSET ?',
+                                   (limit, min(offset, 2**63 - 1)))
+        return [(p.decode('utf8','surrogatepass'), f, d, bool(ok)) for p, f, d, ok in records]
+
+
+class WorkspaceScan:
+    """One live directory walk, shared by directory summaries and file listings."""
+    def __init__(self, directory, prefix):
+        self.directory = directory
+        self.prefix = prefix
+        self.types = Counter()
+        self.files = self.direct_files = self.directories = self.child_directories = 0
+        self.metadata = dict(total_files=0, total_directories=0) if not prefix else None
+        self.errors = []
+        self.links = []
+        self.error_count = self.link_count = 0
+
+    def problem(self, path, error=None):
+        if path.split('/', 1)[0].casefold() == STATE_DIR:
+            path = STATE_DIR
+        if error is None:
+            self.link_count += 1
+            if len(self.links) < 100:
+                self.links.append(path)
+        else:
+            self.error_count += 1
+            if len(self.errors) < 100:
+                self.errors.append(dict(path=path, error=error))
+
+    def entries(self, folder):
+        path = self.directory / folder
+        try:
+            if linked_path(path) or path.resolve(strict=True) != path:
+                self.problem(self.relative(folder))
+                return
+            with os.scandir(path) as children:
+                for child in children:
+                    if not folder and not self.prefix and child.name.casefold() == 'tmp':
+                        continue
+                    name = folder + '/' + child.name if folder else child.name
+                    try:
+                        info = child.stat(follow_symlinks=False)
+                        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                            self.problem(self.relative(name))
+                        elif stat.S_ISDIR(info.st_mode):
+                            yield name, True
+                        elif stat.S_ISREG(info.st_mode):
+                            yield name, False
+                        else:
+                            self.problem(self.relative(name), 'NotRegularFile')
+                    except OSError as exc:
+                        self.problem(self.relative(name), type(exc).__name__)
+        except OSError as exc:
+            self.problem(self.relative(folder), type(exc).__name__)
+
+    def relative(self, name):
+        return '/'.join(part for part in (self.prefix, name) if part)
+
+    def descendants(self, folder):
+        stack = [self.entries(folder)]
+        try:
+            while stack:
+                item = next(stack[-1], None)
+                if item is None:
+                    stack.pop()
+                    continue
+                name, is_directory = item
+                yield name, is_directory
+                if is_directory:
+                    stack.append(self.entries(name))
+        finally:
+            for iterator in reversed(stack):
+                iterator.close()
+
+    def rows(self, summary):
+        for child, is_directory in self.entries(''):
+            internal = not self.prefix and child.casefold() == STATE_DIR
+            issues_before = self.error_count + self.link_count
+            if not internal:
+                if is_directory:
+                    self.child_directories += 1
+                else:
+                    self.direct_files += 1
+            files = directories = 0
+            contents = self.descendants(child) if is_directory else ()
+            for name, is_folder in chain([(child, is_directory)], contents):
+                if is_folder:
+                    directories += 1
+                else:
+                    files += 1
+                    if not internal:
+                        self.types[PurePosixPath(name).suffix.lower() or '[no extension]'] += 1
+                        if not summary:
+                            yield self.relative(name), 0, 0, True
+            if internal:
+                self.metadata.update(total_files=files, total_directories=directories)
+                continue
+            self.files += files
+            self.directories += directories
+            if summary and is_directory:
+                complete = self.error_count + self.link_count == issues_before
+                yield self.relative(child), files, directories, complete
+
+    def report(self, summary, offset, limit):
+        rows = ordered_page(self.rows(summary), offset, limit)
+        count = self.child_directories if summary else self.files
+        report = dict(total_files=self.files, total_directories=self.directories,
+                      direct_files=self.direct_files, child_directory_count=self.child_directories,
+                      counts_by_type=dict(sorted(self.types.items())), internal_metadata=self.metadata,
+                      offset=offset, next_offset=offset+limit if offset+limit < count else None,
+                      errors=self.errors, error_count=self.error_count, skipped_links=self.links,
+                      skipped_link_count=self.link_count, complete=not (self.error_count or self.link_count),
+                      scope='Live regular files; root tmp excluded; root .education-mcp counted separately.')
+        if summary:
+            report['directories'] = [dict(path=p, total_files=f, total_directories=d, complete=ok)
+                                     for p, f, d, ok in rows]
+        else:
+            report['files'] = [dict(path=p, name=PurePosixPath(p).name,
+                                    type=PurePosixPath(p).suffix.lower() or '[no extension]') for p, _, _, _ in rows]
+        return report
 
 
 class WorkspaceManager:
@@ -217,42 +358,35 @@ class WorkspaceManager:
         atomic_json(self.state_path, state)
         return {**self.inspect(), 'framework_updated': True, 'existing_content_unchanged': True}
 
-    def inventory(self, prefix='', offset=0, limit=200):
+    def _scan(self, prefix, offset, limit, *, summary):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError('Invalid inventory pagination')
-        if prefix:
-            directory_paths([prefix])
-        root = self.safe_path(prefix)
-        if not root.is_dir():
+        if prefix != '':
+            parts = relative_parts(prefix)
+            if parts[0].casefold() == 'tmp':
+                raise ValueError('Root tmp is excluded from business inventory')
+            prefix = '/'.join(parts)
+        directory = self.safe_path(prefix)
+        if not directory.is_dir():
             raise ValueError('Inventory directory does not exist')
-        files, skipped, errors, folders = [], [], [], 0
-        def onerror(exc):
-            errors.append(dict(path=str(exc.filename), error=type(exc).__name__))
-        for current, dirs, names in os.walk(root, followlinks=False, onerror=onerror):
-            kept = []
-            for name in dirs:
-                p = Path(current) / name
-                if linked_path(p):
-                    skipped.append(p.relative_to(self.root).as_posix())
-                else:
-                    kept.append(name); folders += 1
-            dirs[:] = sorted(kept)
-            for name in sorted(names):
-                p = Path(current) / name
-                if linked_path(p):
-                    skipped.append(p.relative_to(self.root).as_posix()); continue
-                files.append(dict(name=name, path=p.relative_to(self.root).as_posix(),
-                                  type=p.suffix.lower() or '[no extension]'))
-        files.sort(key=lambda r: r['path'])
-        return dict(workspace=str(self.root), prefix=prefix, total_files=len(files), total_directories=folders,
-                    counts_by_type=dict(sorted(Counter(r['type'] for r in files).items())),
-                    files=files[offset:offset+limit], offset=offset,
-                    next_offset=offset+limit if offset+limit < len(files) else None,
-                    skipped_links=skipped, errors=errors, complete=not errors and not skipped,
-                    scope='All regular files under selected folder, including temporary and metadata files; no content read')
+        # Canonicalize Windows short names before applying root exclusions.
+        directory = directory.resolve(strict=True)
+        relative = directory.relative_to(self.root.resolve(strict=True))
+        if relative.parts and relative.parts[0].casefold() in {'tmp', STATE_DIR}:
+            raise ValueError('Internal directory excluded from business inventory')
+        prefix = '/'.join(relative.parts)
+        scan = WorkspaceScan(directory, prefix)
+        return dict(workspace=str(self.root), prefix=prefix, **scan.report(summary, offset, limit))
+
+    def inventory(self, prefix='', offset=0, limit=200):
+        return self._scan(prefix, offset, limit, summary=False)
+
+    def summary(self, prefix='', offset=0, limit=200):
+        return self._scan(prefix, offset, limit, summary=True)
 
     def call(self, action='inspect', directories=None, prefix='', offset=0, limit=200):
         if action == 'inspect': return self.inspect()
+        if action == 'summary': return self.summary(prefix, offset, limit)
         if action == 'inventory': return self.inventory(prefix, offset, limit)
         if action == 'repair': return self.repair(directories)
         if action == 'configure': return self.configure(directories)

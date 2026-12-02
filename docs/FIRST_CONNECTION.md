@@ -45,7 +45,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Connect.ps1 -Client DS
 
 ## 4　给用户一个可看见的成果
 
-连接后可问：“要看看已有的资料，还是用你选的主题做一份三页演示？”前者调用 `knowledge_workspace(action="inventory")`，给出数量和几个文件名。后者先问主题，然后用 `studio_create`、`studio_edit` 和 `studio_export`，把 HTML 导出到已确认的知识库目录，并给出可打开的文件路径。基础模式支持浏览器离线放映，也可导出 HTMLPPT。
+连接后可问：“要看看已有的资料，还是用你选的主题做一份三页演示？”前者先调用 `knowledge_workspace(action="summary")` 给出业务文件总数、一级目录及各自的文件数；用户需要文件名时再用 `inventory`。后者先问主题，然后用 `studio_create`、`studio_edit` 和 `studio_export`，把 HTML 导出到已确认的知识库目录，并给出可打开的文件路径。基础模式支持浏览器离线放映，也可导出 HTMLPPT。
 
 ## 之后的使用与恢复
 
