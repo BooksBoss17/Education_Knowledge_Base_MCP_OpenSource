@@ -183,17 +183,19 @@ def run(client,action,base,home,workspace=None,existing_root=None,source=SOURCE,
     path=paths(client,home);raw,text,entry=load_entry(path,client)
     receipt=state["hosts"].get(client,{})
     owned=receipt.get("signature") if receipt.get("path")==str(path) else None
+    entry_signature=signature(entry) if entry is not None else None
+    matches=bool(owned and entry_signature in (owned,receipt.get("previous_signature",owned)))
     result={"client":client,"config":str(path)}
     if action=="Status":
         found=location(entry)
-        return {**result,"status":"not_registered" if entry is None else "registered","managed":bool(owned and owned==signature(entry)),
+        return {**result,"status":"not_registered" if entry is None else "registered","managed":matches,
                 "workspace":str(found[1]) if found else None,
                 "verification":"请在当前聊天调用 knowledge_workspace(action='inspect')。"}
     if action=="Disconnect":
         if receipt and not owned:
             raise ValueError("当前宿主配置位置与原登记位置不同；已保留原连接。")
         if entry is not None:
-            if not owned or owned!=signature(entry):
+            if not matches:
                 raise ValueError("这项登记由其他方式创建或已被修改，已保留。请在客户端手动处理。")
             set_entry(path,client,text,raw,None)
         if client in state["hosts"]:
@@ -207,7 +209,7 @@ def run(client,action,base,home,workspace=None,existing_root=None,source=SOURCE,
     manual=location(entry)
     if entry is not None and (not manual or entry.get("disabled") or entry.get("enabled") is False):
         raise ValueError("宿主中已有不同或停用的同名服务。请在客户端核对或启用；原登记已保留。")
-    if owned and entry is not None and owned!=signature(entry):
+    if owned and entry is not None and not matches:
         raise ValueError("该登记已由用户修改，原设置保留。请先核对。")
     if manual:
         chosen=manual
@@ -248,15 +250,24 @@ def run(client,action,base,home,workspace=None,existing_root=None,source=SOURCE,
         if root.parent!=base/"packages":
             raise ValueError("已有基础安装位于另一处，请先核对其来源和位置。")
         verify(root)
-        program=root
+        if entry is None or matches:
+            root=program
+        else:
+            program=root
     spec={"command":sys.executable,"args":["-I","-B","-X","utf8",str(program/"scripts/connected_service.py"),
                                           "--mcp-root",str(root),"--workspace",str(directory)]}
     # Existing manual registrations keep their command, options and credentials. Probe the
     # selected package/workspace independently; only the caller can confirm its actual chat.
     check=probe(spec,directory)
     registration={**({"transport":"stdio","enabled":True} if client=="DSH" else {"type":"stdio"}),**spec}
-    if entry is None:
+    upgrade=matches and registration!=entry
+    if upgrade:
+        # Prepare an in-memory replacement; write the host file only once. Keep
+        # both signatures until the write succeeds so an interruption is recoverable.
+        text=edit(client,text,None)
+    if entry is None or upgrade:
         state["hosts"][client]={"path":str(path),"signature":signature(registration)}
+        if upgrade:state["hosts"][client]["previous_signature"]=entry_signature
         new_entry=True
     else:
         new_entry=False
@@ -264,6 +275,10 @@ def run(client,action,base,home,workspace=None,existing_root=None,source=SOURCE,
     persist(statefile,state,before)
     if new_entry:
         set_entry(path,client,text,raw,registration)
+    if state["hosts"].get(client,{}).get("previous_signature"):
+        saved=statefile.read_bytes()
+        del state["hosts"][client]["previous_signature"]
+        persist(statefile,state,saved)
     return {**result,**check,"status":"awaiting_host","registered_now":new_entry,
             "program":str(program),"mcp_root":str(root),"message":"知识库自检通过。请在当前聊天调用 knowledge_workspace(action='inspect') 核对目录。"}
 

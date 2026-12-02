@@ -93,6 +93,41 @@ def calls(spec,env,tools):
     return [json.loads(item["content"][0]["text"]) for item in values]
 
 
+@pytest.mark.parametrize("client", ["WorkBuddy","DSH"])
+def test_retry_upgrades_managed_package_without_changing_workspace(tmp_path, monkeypatch, client):
+    import connect_client as installer
+    home=tmp_path/"home"
+    base=tmp_path/"local"
+    folder=home/"documents"
+    old=base/"packages"/"old"
+    new=base/"packages"/"new"
+    for package in (old,new):
+        (package/"scripts").mkdir(parents=True)
+        (package/"scripts"/"connected_service.py").touch()
+        (package/"RELEASE_MANIFEST.json").touch()
+    monkeypatch.setenv("DSH_HOME",str(home/".dsh"))
+    profile=installer.paths("DSH",home).parent
+    profile.mkdir(parents=True)
+    (profile/"cordis.yml").write_text("[]","utf8")
+    monkeypatch.setattr(installer,"package",lambda source,base:source)
+    monkeypatch.setattr(installer,"verify",lambda root:None)
+    monkeypatch.setattr(installer,"probe",lambda spec,directory:{"workspace":str(directory)})
+    def run(source):
+        return installer.run(client,"Connect",base,home,workspace=folder,source=source)
+    run(old)
+    host=installer.paths(client,home)
+    original=host.read_bytes()
+    with monkeypatch.context() as patch:
+        def interrupt(*args):
+            raise OSError("interrupted host write")
+        patch.setattr(installer,"set_entry",interrupt)
+        with pytest.raises(OSError):run(new)
+    assert host.read_bytes()==original
+    assert run(new)["mcp_root"]==str(new)
+    assert installer.location(installer.load_entry(host,client)[2])==(new,folder)
+    assert not run(new)["registered_now"]
+
+
 @pytest.mark.skipif(os.name!="nt" or not os.environ.get("EDUKB_TEST_BUNDLE"),reason="requires Windows and a built connection package")
 def test_clean_windows_install_both_hosts_and_first_file(tmp_path):
     import yaml

@@ -37,9 +37,9 @@ def test_studio_public_stdio(tmp_path):
             result = rpc("tools/call", dict(name=name, arguments=args))
             return json.loads(result["content"][0]["text"])
         try:
-            assert rpc("initialize", {"protocolVersion":"2025-11-25"})["serverInfo"]["version"] == "0.15.5"
+            assert rpc("initialize", {"protocolVersion":"2025-11-25"})["serverInfo"]["version"] == "0.17.1"
             names = [tool["name"] for tool in rpc("tools/list", {})["tools"]]
-            assert len(names) == len(set(names)) == 32
+            assert len(names) == len(set(names)) == 35
             assert sum(name.startswith("studio_") for name in names) == 14
             call("studio_catalog")
             created = call("studio_create", title="Public Studio Test", width=900, height=600)

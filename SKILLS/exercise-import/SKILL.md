@@ -27,3 +27,6 @@ description: 将物理试卷、作业、讲义及配套解析导入题库，同�
 
 开发区隔离测试也可使用同一工具的 JSON 命令行入口：python exercise_import.py --workspace 知识库路径 --input-root 授权原件目录 --request 请求.json。命令行与 MCP 共用入库实现；不直接用 SQL 写题库。
 
+## 索引交接
+
+发布回执的 `index_handoff` 对应 questions、papers。单份发布会登记并异步刷新；批量发布可传 defer_index=true，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

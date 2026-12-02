@@ -29,3 +29,7 @@ python organize.py --source 原件.pdf --package 转录包目录 --workspace 业
 独立执行也由当前主会话先调用 runtime_jobs(begin)，传入事先保存的 task_run_id。保存返回的 capture_id，确认 runtime_monitor(status) 已有首个样本，然后再提交转换。接收调度派工时复用主会话正在运行的同一采集。单份转换在 bemarkdown_convert 调用传 task_run_id；批次通过 import_batch(status) 取已分配的作业，两种路径均用 runtime_jobs(inspect) 核实关联。复用已有转录包时记录历史作业和来源哈希，从本轮审查开始计算覆盖。
 
 实际导入与全流程验收的预览、发布命令都带 --capture-id。采集必须属于 --workspace 指向的业务库。记录转换、原页审查、脚本发布与核验各阶段的起止时间。等待所有子任务完成和成品核验通过后，主会话执行 runtime_jobs(end)，核对终态、各阶段的时间与样本覆盖。短于采样间隔的阶段报告实际耗时和可用样本数。已有其他任务共享采集时，按管理器回执判断释放归属。单独离线回放历史成品时可以省略 --capture-id，回放结果仅作内容回归。
+
+## 索引交接
+
+发布回执的 `index_handoff` 对应 curriculum。单份发布会登记并异步刷新；批量发布可在发布脚本进程设置 EKB_DEFER_INDEX=1，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

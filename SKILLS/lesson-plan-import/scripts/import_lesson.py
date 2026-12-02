@@ -199,6 +199,21 @@ def index(workspace):
     return entries
 
 
+def index_handoff(workspace, receipt):
+    import os
+    import sys
+    here=Path(__file__).resolve()
+    locations=[here.parents[3]/"TOOLS/education_mcp",here.parents[4]/"education_mcp"]
+    if os.environ.get("EKB_MCP_ROOT"):
+        locations.insert(0,Path(os.environ["EKB_MCP_ROOT"])/"TOOLS/education_mcp")
+    for location in locations:
+        if (location/"index_maintenance.py").is_file():
+            sys.path.insert(0,str(location))
+            from index_maintenance import handoff
+            return handoff(workspace,["lesson_plans"],receipt,defer=os.environ.get("EKB_DEFER_INDEX")=="1")
+    return {"state":"needs_sync","scope":["lesson_plans"],"detail":"Use knowledge_index sync in the installed MCP."}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("preview", "publish", "index"))
@@ -220,4 +235,6 @@ if __name__ == "__main__":
         if args.action == "index"
         else process(args.source, args.workspace, args.review, args.edits)
     )
+    if args.action=="publish":
+        value["index_handoff"]=index_handoff(args.workspace,dict(value))
     print(json.dumps(value, ensure_ascii=False))

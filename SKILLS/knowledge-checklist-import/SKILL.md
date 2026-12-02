@@ -32,3 +32,7 @@ description: 将知识手册、考点总结、公式表或讲义中的知识段�
 include 默认取原文。需要更正时在同一决议提交 text 与 basis，沿用原图引用。表格行、公式分隔符及多段推导保留 Markdown 结构。教师版与学生版完全相同的区间对齐为相同正文，工具会合并出处。差异段落分开保留。检查 preview 的 section_count，使用 offset 和 limit 读完各段，核对来源、图表与章节。长资料可按原章在 include 决议指定 module，此时 `知识清单.md` 链接到各模块。图片在该清单的 `DIAGRAMS/`，SHA 和来源区间在 manifest.json。无知识时回执为 no_knowledge。
 
 发布前，讲义支线须已有原件、完整 Markdown 和题库回执。主会话凭 preview_sha256 执行 publish。重连先查 list/status 和原任务的回执，复用确认的工作。可按讲义原件 sha256 调用 list，反查其知识清单。对于同一组原件的新转录版本，确认新旧差异后使用已授权的新预览和 supersedes 指向旧活跃版本。检索时以 list 的活跃回执中的目录为准。双支线的完成条件及资源监控由主调度统一处理。
+
+## 索引交接
+
+发布回执的 `index_handoff` 对应 notes。单份发布会登记并异步刷新；批量发布可传 defer_index=true，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

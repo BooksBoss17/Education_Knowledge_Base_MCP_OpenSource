@@ -23,7 +23,7 @@ import uuid
 import zipfile
 from urllib.parse import unquote
 
-VERSION = "0.15.5"
+VERSION = "0.17.1"
 AUTHOR_GITHUB_LOGIN = "BooksBoss17"
 RASTER_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff'})
 IMAGE_REVIEW = runpy.run_path(str(Path(__file__).with_name("image_review.py")))
@@ -112,6 +112,8 @@ EXERCISE = runpy.run_path(str(Path(__file__).with_name("exercise_import.py")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checklist_import as CHECKLIST
+import knowledge_retrieval as RETRIEVAL
+import index_maintenance as INDEX
 from speech_transcribe import mcp_tool as SPEECH
 from bilidown import search_tool as BILI_SEARCH
 from bilidown import mcp_tool as BILIDOWN
@@ -120,6 +122,8 @@ from slide_studio.plugin import mcp_tool as STUDIO
 from stdio_transport import serve_stdio
 
 TOOLS = [
+    *RETRIEVAL.SCHEMAS,
+    INDEX.SCHEMA,
     *STUDIO.SCHEMAS,
     SPEECH.SCHEMA,
     BILI_SEARCH.SCHEMA,
@@ -159,6 +163,8 @@ TOOLS = [
 
 # Optional on business calls so old clients can continue submitting single jobs.
 for _tool in TOOLS:
+    if _tool["name"] in INDEX.PUBLISHERS:
+        _tool["inputSchema"]["properties"]["defer_index"] = {"type":"boolean","description":"Publish normally and coalesce indexing at batch close."}
     if _tool["name"] == "runtime_jobs":
         _tool["inputSchema"]["properties"]["expected_capture_id"] = JOB
     if _tool["name"] != "runtime_monitor":
@@ -635,6 +641,10 @@ class Service:
             if args.get("action") == "inspect":
                 result = {**result, "service_identity": self.service_identity}
             return text_result(result)
+        if name=="knowledge_index":
+            return text_result(INDEX.dispatch(self,**args))
+        if name in ("knowledge_search", "knowledge_open"):
+            return RETRIEVAL.dispatch(self,name,args)
         if name == "speech_transcribe":
             return text_result(SPEECH.call(self, **args))
         if name == "bilibili_search":
@@ -645,6 +655,19 @@ class Service:
             return self.vision.call(**args)
         if name in {tool['name'] for tool in TOOLS} - {'knowledge_workspace', 'bemarkdown_info'}:
             self.vision.require()
+        if name in ("textbook_import","exercise_import","checklist_import") and args.get("action")=="publish":
+            args=dict(args)
+            defer=args.pop("defer_index",False)
+            if type(defer)!=bool:
+                raise ValueError("defer_index must be boolean")
+            if name=="textbook_import":
+                receipt=TEXTBOOK["call"](self,conversion_lock,**args)
+            elif name=="exercise_import":
+                receipt=EXERCISE["run"](self.workspace,self.allowed,**args)
+            elif name=="checklist_import":
+                receipt=CHECKLIST.run(self.workspace,self.allowed,**args)
+            handoff=INDEX.handoff(self.workspace,INDEX.PUBLISHERS[name],receipt,service=self,defer=defer)
+            return text_result({**receipt,"index_handoff":handoff})
         if name == "exercise_import":
             return text_result(EXERCISE["run"](self.workspace,self.allowed,**args))
         if name == "checklist_import":

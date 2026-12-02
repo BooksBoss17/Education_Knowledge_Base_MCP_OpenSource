@@ -221,6 +221,21 @@ def publish(root,args):
     return dict(lesson=str(dest/"lesson.md"),frames=len(used),archive=str(video.parent))
 
 
+def index_handoff(workspace, receipt):
+    import os
+    import sys
+    here=Path(__file__).resolve()
+    locations=[here.parents[3]/"TOOLS/education_mcp",here.parents[4]/"education_mcp"]
+    if os.environ.get("EKB_MCP_ROOT"):
+        locations.insert(0,Path(os.environ["EKB_MCP_ROOT"])/"TOOLS/education_mcp")
+    for location in locations:
+        if (location/"index_maintenance.py").is_file():
+            sys.path.insert(0,str(location))
+            from index_maintenance import handoff
+            return handoff(workspace,["videos"],receipt,defer=os.environ.get("EKB_DEFER_INDEX")=="1")
+    return {"state":"needs_sync","scope":["videos"],"detail":"Use knowledge_index sync in the installed MCP."}
+
+
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="command",required=True)
     for cmd in ("prepare","frames","publish"):
@@ -234,6 +249,8 @@ def main():
             else:c.add_argument("--plan",type=Path,required=True)
     args=p.parse_args()
     result={"prepare":prepare,"frames":frames,"publish":publish}[args.command](args.workspace.resolve(strict=True),args)
+    if args.command=="publish":
+        result["index_handoff"]=index_handoff(args.workspace,dict(result))
     print(json.dumps(result,ensure_ascii=False))
 
 

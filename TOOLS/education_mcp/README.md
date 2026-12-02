@@ -42,3 +42,7 @@ claim 需要 ordinal、claim_id；reviewed 用相同参数和 notes（物理页�
 ## 可页 1.6.1
 
 仍使用当前 education-knowledge-base 的 stdio 启动方式。连接后可调用 studio_catalog、studio_create、studio_edit、studio_import、studio_export 及协作工具。[可页 1.6.1 使用说明](../slide_studio/README.md)
+
+## 教学资料检索与盘点
+
+完整模式通过 knowledge_search 搜索、knowledge_open 打开来源、knowledge_index 查看或刷新指定类别的索引。通过 knowledge_workspace 的 summary 按目录盘点磁盘文件。参见[检索与索引说明](KNOWLEDGE_SEARCH.md)。

@@ -22,3 +22,7 @@ description: 将教材 PDF 或已完成的 BeMarkdown 转录包整理成分章 M
 3. evidence(page, region 可选) 返回该物理页实际原图与现文。整页太小就裁关键区域。每批最多四张原图，以独立上下文复核。依据原页对同页相关事项调用 resolve，提供最新 revision、issue_ids、page、decision 和具体 source_evidence；correct 还提供唯一 old/new 覆盖该页的局部修订或经核实的 parts 列表。保图、模型共识和历史“已修”文字都不能代替来源判断。识别到额外问题用 flag 登记。任何无法判读的必要内容留在暂存稿。保留原件自身遮挡须说明可见内容及来源限制。
 4. 全部定案后重新 preview，核对章节、原页范围、数学/表格结构、关键题干和实际图片。调用 approve 时传入当前 revision 和 source_evidence，在 source_evidence 写明最终审查范围和依据，再用 publish 整本提交。相同成品重试复用输出；目标已有其他版本时报告冲突。所有成品通过本步骤的 publish 提交。
 5. 对用户给出真实成品路径、覆盖情况及剩余限制。中断后用原 import_id 续接。分别记录转换、整理和局部审查的开销；正常整理无需再运行本地校对模型。
+
+## 索引交接
+
+发布回执的 `index_handoff` 对应 textbooks。单份发布会登记并异步刷新；批量发布可传 defer_index=true，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

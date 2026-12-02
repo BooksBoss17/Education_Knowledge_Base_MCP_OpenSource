@@ -68,7 +68,7 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.15.5'
+                    assert initialization['serverInfo']['version'] == '0.17.1'
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}
@@ -82,7 +82,7 @@ def main():
                         'bemarkdown_source',
                         'bemarkdown_status',
                         'bemarkdown_vision',
-                        'knowledge_workspace',
+                        'knowledge_workspace', 'knowledge_search', 'knowledge_open', 'knowledge_index',
                         'exercise_import',
                         'checklist_import',
                         'import_batch',
@@ -96,6 +96,11 @@ def main():
                     for tool, arguments in [('bilibili_search', dict(title='physics')), ('speech_transcribe', dict(action='start',source='unused.mp4'))]:
                         unavailable = rpc('tools/call', expect_error=True, name=tool, arguments=arguments)
                         assert 'setup_video.py' in unavailable['content'][0]['text'], unavailable
+                    for args in [dict(name='knowledge_workspace', arguments={'action':'summary'}),dict(name='knowledge_index', arguments={'action':'status','scope':['notes'],'target':'lexical'})]:
+                        result=rpc('tools/call',**args)
+                        assert not result.get('isError'),result
+                        payload=json.loads(result['content'][0]['text'])
+                        assert 'total_files' in payload or len(payload['categories'])==1
                     for retired in ('textbook_organize', 'bemarkdown_review_context'):
                         response = rpc('tools/call', expect_error=True, name=retired, arguments={})
                         assert 'Unknown tool' in response['content'][0]['text']
@@ -105,7 +110,7 @@ def main():
                     assert set(replacements['items']['properties']) == {'old', 'new', 'source_evidence'}
                     bootstrap = runpy.run_path(str(ROOT/'TOOLS/runtime_manager/bootstrap.py'))
                     _, programs = bootstrap['registry'](ROOT, sys.executable)
-                    assert set(programs) == {'education-convert', 'native-convert', 'education-source-image'}
+                    assert set(programs) == {'education-convert', 'native-convert', 'education-source-image', 'knowledge-index-refresh'}
                     assert programs['education-source-image']['resource_kind'] == 'cpu'
                     assert all(programs[name]['gpu_key'] == 'EXTERNAL_API' for name in ('education-convert','native-convert'))
                     assert all(row['requirement']['extra_gpu_mib'] == 0 for row in programs.values())

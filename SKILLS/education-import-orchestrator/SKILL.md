@@ -36,6 +36,7 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 | 试卷、作业、讲义拆题入库 | BeMarkdown 转录各原件，exercise_import 暂存、对账和发布 | [题目导入](../exercise-import/SKILL.md) |
 | 独立知识手册、考点总结、公式表 | BeMarkdown 转录，checklist_import 暂存、逐段审查和发布 | [知识清单导入](../knowledge-checklist-import/SKILL.md) |
 | 本地教学视频或 B 站教学视频 | 标题或作者先检索，BV 下载或接收本地文件；speech_transcribe 转写并按视频归档 | [教学视频导入](../instructional-video-import/SKILL.md) |
+| 教学 PPT/PPTX 入库 | 可页 studio_import 还原文稿，按原页及放映步骤修订，studio_export 分别生成 HTMLPPT 与 HTML，核对后随原件备份归档 | [PPT 课件导入](../ppt-import/SKILL.md) |
 | 教材 | 通过 textbook_import 完成审查、审批与发布 | [教材导入](../textbook-import/SKILL.md) |
 
 遇到尚未接入的类型，记录该项所缺的线路，继续处理同批已就绪的资料。新增类型时在表中登记其业务入口。业务入口说明支持的输入、可调用 API 或 MCP 工具、阶段依赖、可恢复作业标识、审查单位、成品位置和发布条件。
@@ -67,3 +68,7 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 单页或单项无法修复时，登记来源、待审编号和阻碍，暂停该项的发布。继续派发同一资料的其余独立范围，再处理其他资料。用已审物理页集合与输入页数对账，同时检查待审队列；队首若全是已记录的受阻项，翻页领取其余事项。每份资料的全部可执行范围都已处理，或有明确影响整份资料的阻碍，才将它计为本轮终态。
 
 发布前逐项核对实际页覆盖和未决页清单。没有初始待审编号的受阻页也要按业务线路登记未决项。出现未核或受阻页时，即使程序队列显示待审为零也保留草稿。
+
+## 索引交接
+
+同一小批多份资料发布时，MCP 发布传 defer_index=true，独立脚本只在本批进程设置 EKB_DEFER_INDEX=1。汇总已成功回执的 index_handoff.scope，按去重类别调用一次 knowledge_index(action=sync, scope=[...], target=both)。用 status 区分资料发布、关键词就绪、语义就绪，保留维护作业 ID 供断线后跟踪。向量作业独立排队，导入可先收尾。正式库外的修订或撤回按涉及类别调用 sync 对账。

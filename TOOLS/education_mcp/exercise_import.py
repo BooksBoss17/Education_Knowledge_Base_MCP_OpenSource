@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+import time
 import json
 from pathlib import Path
 import re
@@ -268,7 +269,17 @@ def store_document(ws,doc):
                 target=inside(staged,ref);target.parent.mkdir(exist_ok=True)
                 shutil.copyfile(src,target)
             (staged/"manifest.json").write_text(dump(manifest),encoding="utf8")
-            verify_folder(staged,manifest);staged.rename(folder)
+            verify_folder(staged,manifest)
+            for attempt in range(5):
+                try:
+                    staged.rename(folder)
+                    break
+                except OSError as exc:
+                    if folder.is_dir():
+                        break  # verify the concurrent publication below
+                    if getattr(exc,"winerror",None) not in (5,32,33) or attempt==4:
+                        raise
+                    time.sleep(.05*2**attempt)
     verify_folder(folder,manifest)
     source=Path(doc["source"])
     backup=inside(ws,"Original_Backup/"+CATEGORY+"/"+doc["sha"]+"/"+doc["name"])
@@ -388,5 +399,13 @@ if __name__=="__main__":
     parser.add_argument("--input-root",action="append",default=[],type=Path)
     parser.add_argument("--request",required=True,type=Path)
     args=parser.parse_args()
-    print(dump(run(args.workspace,[args.workspace,*args.input_root],**read(args.request))))
+    request=read(args.request)
+    defer=request.pop("defer_index",False)
+    if type(defer)!=bool:
+        parser.error("defer_index must be boolean")
+    result=run(args.workspace,[args.workspace,*args.input_root],**request)
+    if request.get("action")=="publish":
+        from index_maintenance import handoff
+        result={**result,"index_handoff":handoff(args.workspace,["questions","papers"],result,defer=defer)}
+    print(dump(result))
 

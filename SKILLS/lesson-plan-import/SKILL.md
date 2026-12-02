@@ -31,3 +31,7 @@ $python = Join-Path $PWD $runtime
 ~~~
 
 客户端需要安装技能目录时，复制完整的 SKILLS/lesson-plan-import 和调度入口。通过安装收据选择解释器，并按实际 Skill 目录调整脚本路径。
+
+## 索引交接
+
+发布回执的 `index_handoff` 对应 lesson_plans。单份发布会登记并异步刷新；批量发布可在发布脚本进程设置 EKB_DEFER_INDEX=1，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

@@ -50,6 +50,15 @@ def install(model, destination):
             finally:
                 transfer.close()
                 temporary.unlink(missing_ok=True)
+    if model["id"] == "Qwen3-Embedding-4B":
+        manifest = ROOT / "MODELS/manifests/Qwen3-Embedding-4B.json"
+        with NamedTemporaryFile(dir=target, delete=False) as receipt:
+            temp = Path(receipt.name)
+            receipt.write(manifest.read_bytes())
+        try:
+            temp.replace(target / "MODEL_MANIFEST.json")
+        finally:
+            temp.unlink(missing_ok=True)
     print(f"{model['id']}: {len(model['files'])} files verified in {target}")
 
 

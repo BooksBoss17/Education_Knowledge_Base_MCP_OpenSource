@@ -230,6 +230,21 @@ def check_capture(workspace, capture_id):
             and 0 <= now - row[3] <= max(5, 3 * row[2]), "No live samples for this workspace capture")
 
 
+def index_handoff(workspace, receipt):
+    import os
+    import sys
+    here=Path(__file__).resolve()
+    locations=[here.parents[3]/"TOOLS/education_mcp",here.parents[4]/"education_mcp"]
+    if os.environ.get("EKB_MCP_ROOT"):
+        locations.insert(0,Path(os.environ["EKB_MCP_ROOT"])/"TOOLS/education_mcp")
+    for location in locations:
+        if (location/"index_maintenance.py").is_file():
+            sys.path.insert(0,str(location))
+            from index_maintenance import handoff
+            return handoff(workspace,["curriculum"],receipt,defer=os.environ.get("EKB_DEFER_INDEX")=="1")
+    return {"state":"needs_sync","scope":["curriculum"],"detail":"Use knowledge_index sync in the installed MCP."}
+
+
 def main():
     parser=argparse.ArgumentParser()
     for flag in ("source","workspace","package","plan"):
@@ -275,7 +290,10 @@ def main():
                 try: candidate.rename(target)
                 except OSError:
                     if not target.exists() or inventory(target)!=inventory(candidate): raise
-        print(json.dumps(dict(preview_sha256=token,modules=receipt["modules"],images=receipt["images"],target=str(target),preview=str(preview),published=bool(args.publish)),ensure_ascii=False))
+        response=dict(preview_sha256=token,modules=receipt["modules"],images=receipt["images"],target=str(target),preview=str(preview),published=bool(args.publish))
+        if args.publish:
+            response["index_handoff"]=index_handoff(root,dict(preview_sha256=token,target=str(target)))
+        print(json.dumps(response,ensure_ascii=False))
 
 
 if __name__=="__main__":

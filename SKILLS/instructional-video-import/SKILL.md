@@ -12,3 +12,7 @@ description: 将教学视频录入教育知识库。接收本地视频、B 站 B
 3. **归档。** 使用本 skill 的 scripts/video_import.py（Python 3.11+）。运行 `prepare --workspace <知识库> --source <视频> --job-id <转写作业> --title <标题>`。程序核对源文件与转写摘要 SHA-256，返回 archive、draft、package_id 等实际路径。B 站已归档的视频原地配稿；本地视频复制并校验。原视频和 transcript.md 位于 Original_Backup/INSTRUCTIONAL_VIDEOS 下同一视频目录。时间戳原稿保持 ASR 原文。
 4. **选帧与写作。** 阅读整份转写，按讲解内容选择板书完成、公式出现、装置变化、示例结论等关键时刻。用 `frames --workspace <知识库> --id <package_id> --seconds 12.5 38 --ffmpeg <ffmpeg.exe>` 提取到暂存目录。可用本机 MCP 的 TOOLS/bilidown/bin/ffmpeg.exe。实际打开截图核对清晰度、事件与时间；按需另选时间，覆盖无语音但有教学信息的画面。每批最多查看四张。对明显 ASR 错词，通过音画复核后在笔记中表述；无法判断时交主会话解决后再发布。
 5. **发布。** Agent 写 UTF-8 JSON 计划，顶层为 sections 数组。每项有 start（秒）、heading、body（Markdown 正文）、frames 数组。每个引用是 {"file":"脚本返回的 JPG 文件名","caption":"画面中实际可见的教学证据"}。从导入开头到结尾按知识内容分节，写清问题、条件、讲解过程与结论，区分原课与整理者补充。以视频实际讲授内容为准，节选应注明覆盖范围。未讲解的试题只记录课堂呈现的信息；图中无法辨清的公式下标或数字保留原图，概括可确认的内容，不能按理论反推后当作原文。每幅采纳的图都要审阅。运行 `publish --workspace <知识库> --id <package_id> --plan <计划.json>`。程序在 KNOWLEDGE_BASE/INSTRUCTIONAL_VIDEOS 下为该视频发布独立目录，含 lesson.md 与 frames/，只带入笔记引用的截图。回读成品、核验相对链接，给出原件、稿件和笔记位置。已有不同版本时保留现场并报告冲突；需要修订时先保存已有版本供核查，不删除成品来绕过冲突检查。
+
+## 索引交接
+
+发布回执的 `index_handoff` 对应 videos。单份发布会登记并异步刷新；批量发布可在发布脚本进程设置 EKB_DEFER_INDEX=1，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。

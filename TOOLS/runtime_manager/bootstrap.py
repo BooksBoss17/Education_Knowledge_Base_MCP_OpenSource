@@ -104,6 +104,31 @@ def registry(mcp_root, python):
             resource_kind='gpu' if local_speech else 'cpu', gpu_key='GPU:0' if local_speech else 'EXTERNAL_API',
             requirement=dict(extra_private_bytes=ram,extra_physical_bytes=ram,extra_gpu_mib=0),
             runtime_files={str(path):sha(path) for path in bindings})
+    search_tool = root / 'TOOLS/education_mcp'
+    embedding_worker = search_tool / 'retrieval_worker.py'
+    maintenance = search_tool / 'index_maintenance.py'
+    if maintenance.is_file() and embedding_worker.is_file():
+        dependencies=[search_tool/n for n in ('index_maintenance.py','retrieval_sources.py','retrieval_index.py',
+                      'retrieval_vectors.py','embedding_api.py','atomic_files.py')]
+        programs['knowledge-index-refresh']=dict(python=str(conversion_python),script=str(embedding_worker),
+            script_sha256=sha(embedding_worker),installed_root=str(root),resource_kind='cpu',
+            requirement=dict(extra_private_bytes=512*1024**2,extra_physical_bytes=512*1024**2,extra_gpu_mib=0),
+            runtime_files={str(p):sha(p) for p in dependencies})
+    embedding_manifest = root / 'MODELS/Qwen3-Embedding-4B/MODEL_MANIFEST.json'
+    embedding_config = root / '.local/knowledge-embedding.json'
+    route = json.loads(embedding_config.read_text(encoding='utf8')) if embedding_config.is_file() else {}
+    if embedding_worker.is_file() and (embedding_manifest.is_file() or route.get('endpoint')):
+        bindings = [search_tool / name for name in
+                    ('retrieval_sources.py', 'retrieval_index.py', 'retrieval_vectors.py', 'embedding_api.py', 'embedding_server.py', 'atomic_files.py')]
+        bindings += [p for p in (embedding_config,embedding_manifest,maintenance) if p.is_file()]
+        local_gpu = not route.get('endpoint') and route.get('device')=='cuda'
+        programs['knowledge-embedding'] = dict(
+            python=str(conversion_python), script=str(embedding_worker), script_sha256=sha(embedding_worker),
+            installed_root=str(root), resource_kind='gpu' if local_gpu else 'cpu', gpu_key='GPU:0',
+            requirement=dict(extra_private_bytes=(1 if route.get('endpoint') else 17)*1024**3,
+                             extra_physical_bytes=(1 if route.get('endpoint') else 10)*1024**3,
+                             extra_gpu_mib=6144 if local_gpu else 0),
+            runtime_files={str(p):sha(p) for p in bindings})
     value = dict(schema='ekb-run-manager-registry-v1', programs=programs, adaptive_dispatch=True,
                  resource_policy=dict(module_path=str(policy), sha256=sha(policy), gpu_index=0, mode=mode))
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2).encode('utf-8')
