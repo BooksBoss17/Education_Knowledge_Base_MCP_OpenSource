@@ -7,7 +7,7 @@ from .doctor import run_doctor
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="ekb-model-runtime")
+    parser = argparse.ArgumentParser(prog="ekb-model-runtime", epilog="项目作者（GitHub 账号）：BooksBoss17")
     sub = parser.add_subparsers(dest="command", required=True)
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--models-root", required=True)

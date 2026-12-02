@@ -1,5 +1,7 @@
 # 视频检索、下载与转写
 
+本项目集成维护（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 可选组件支持 Windows CPython 3.11。先按仓库首页安装 MCP，再按实际使用需求从仓库根目录执行以下命令。
 
 - B 站标题及作者检索使用本机 Microsoft Edge。安装 Edge、Node.js 20 或更新版和 npm 后运行 `python scripts/setup_video.py --browser`。随包提供 Playwright MCP 的锁定依赖。

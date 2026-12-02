@@ -1,5 +1,7 @@
 # Education Knowledge Base MCP
 
+项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 当前版本见[发行首页](../../README.md)。转换支持本地或联网模型 API。支持 PDF、DOCX 与单帧图片，结果绑定原文件哈希。先完成 bemarkdown_vision 图片验证，再提交转换并轮询同一作业。通过 bemarkdown_source 查看 PDF 原页、Word 嵌图和独立原图。转换报告和 handoff_summary 记录待核内容。使用 bemarkdown_review 时提供当前 SHA、唯一替换和已观察的来源依据。
 
 教材导入调用 textbook_import，按 [现行教材说明](TEXTBOOK_IMPORT.md)完成准备、逐项原页复核、预览、批准和发布。

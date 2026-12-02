@@ -8,13 +8,13 @@
   },
   "files": {
     "api_session.py": "b791559142061ba675d094e0a448c2522d4c1b3a77acef9ce107eafc2c9cd8de",
-    "local_api.py": "3567c127c043719845723dafc8d1bbfac506e568b6cc0d958901d4f986079979",
+    "local_api.py": "34658d719846cf01f8bc4424f95d1a3ed4c58df21f1c0b3b01368e4b4993d01b",
     "mcp_tool.py": "d34492f8fc4b70ab3e98f08d1f8890e8f57beff93d2d5b10ac7faf592ccf4145",
     "model-manifests/Qwen3-ASR-1.7B.json": "ca7e5f132772ce50981296e1b8baca892042467b21ac71f3ab74dfdc69e99fde",
     "model-manifests/Qwen3-ForcedAligner-0.6B.json": "184f77deb0c9047430f065bc30e5feae1fbb472b6c76f17914b7b93462dda893",
     "providers.json": "f99a55e963b78179aa3b0d27cfcd0c09fc1a660b5e7cc5c4a8bc8b93a388f7d9",
     "providers.py": "56300ec72a4c5f4f45289f5389f25b3957026509bcd42b94921319adbab4b479",
-    "README.md": "799b85b2ab8d588521988a343cf0e1e45268e5f9530a4094616ca24fb02fa8e2",
+    "README.md": "6bd033e6735db0f666f4ab3ddbd08263c4e5554f5b9f2c1aced828856c0c554a",
     "requirements.lock": "fb7819fbbcec512429153ab51ad7bee13aac52b629aff7510f413a37c91374eb",
     "routing.py": "26449f76133b1f918f5d86befea2cac5249671636f85a9bd0feccf50a51e457d",
     "worker.py": "eac00abea53cb85468ed46caa7ef8d167dc41bf8161af42f4bde5eb797bc105e"

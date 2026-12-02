@@ -1,5 +1,7 @@
 # 可页 1.6.1
 
+项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 教育 MCP 内置 14 项 `studio_*` 工具。已接入教育 MCP 的会话可直接调用。桌面与插件默认共用当前 Windows 用户的可页资料库，使用自定义库时两端应设置相同的 `CLASSPAGE_STUDIO_HOME`。
 
 - `studio_import` 接受允许目录内的 HTML、HTMLPPT 和已有的演示文稿输入。自包含 HTML 保留为一张网页幻灯片，`studio_inspect` 返回的 `webPage` 标识整页内容。外置脚本、图片等资源请先内嵌到 HTML。可页格式的文件会还原页序、可编辑对象、公式与笔迹。

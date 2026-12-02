@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser=argparse.ArgumentParser()
+    parser=argparse.ArgumentParser(epilog="项目作者（GitHub 账号）：BooksBoss17")
     parser.add_argument("--ready",required=True,type=Path)
     args=parser.parse_args()
     config=json.loads(sys.stdin.buffer.readline(65536))

@@ -1,5 +1,7 @@
 # Education Knowledge Base MCP · BeMarkdown API 版
 
+项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 将 PDF、截图、Word 转为可追溯的 Markdown。**模型由使用者选择：部署自己的本地服务，或通过本地网关调用联网 API。** 安装包只提供转换和调度所需的软件，模型由使用者配置。
 
 核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.15.5**，发行版 **0.15.9**。

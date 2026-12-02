@@ -1,5 +1,7 @@
 # 本地语音转写
 
+项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 通过 MCP 工具 `speech_transcribe` 转写本地音频或视频的第一条音轨。语言可省略以自动检测，或传入官方语言名（例如 Chinese）。默认同时运行 Qwen3-ForcedAligner-0.6B，提供相对于音轨开头的秒数。不支持对齐的语种保留转写并在片段标记 unsupported_language。传 timestamps=false 仅运行 Qwen3-ASR-1.7B。
 
 1. 调用 `{"action":"start","source":"Original_Backup/INSTRUCTIONAL_VIDEOS/示例/video.mp4"}`。相对路径从知识库工作区解析，也可用已配置输入根中的绝对路径。

@@ -12,7 +12,7 @@ import threading
 
 
 def parse_args(argv=None):
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description=__doc__, epilog="项目作者（GitHub 账号）：BooksBoss17")
     for key in ('source','output-root','mcp-root'):p.add_argument('--'+key,required=True)
     p.add_argument('--batch-source',action='append',default=[])
     p.add_argument('--core-options',default='{}')

@@ -15,9 +15,9 @@
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
-    "README.md": "8f0252473c9c21a043c66c7d86973c4f4b8c7df7f2a732b1e289a65d0bd312bd",
+    "README.md": "01df65390c5f0bce5015f52843c22fa987463f85e5ac1bb15ddbd01a05c30b96",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
-    "server.py": "ae19125cd6f94237fb6561d262e93d8081e7ca15f84f3acb3f78261095638b17",
+    "server.py": "d9b9886ae1d076de75378cdec89891eb7523257cb2c09762ccb2f3ba781c8b41",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
     "TEXTBOOK_IMPORT.md": "5efc38f308c42032f48ff3da9dfbe4e2a44aa9b555c38bdf7a9f0ac750934293",
     "textbook_import.py": "abba8dd7e43e41765654e92439e2879e4a85c8bf38cddcee16b4d043946abb69",
@@ -38,6 +38,6 @@
   },
   "bundle_version": "0.15.9",
   "tool_manifests": {
-    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "a8e2db9e36050757aa54ba0a3cb2ad6fd8332390995e841da761f4c66abbea20"
+    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "4827dd1707bccef17107050ac6eb808be35354e81c624d71db1008bf4ce6d556"
   }
 }
