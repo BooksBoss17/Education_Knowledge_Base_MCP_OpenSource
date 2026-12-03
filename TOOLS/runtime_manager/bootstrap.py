@@ -121,14 +121,18 @@ def registry(mcp_root, python):
         bindings = [search_tool / name for name in
                     ('retrieval_sources.py', 'retrieval_index.py', 'retrieval_vectors.py', 'embedding_api.py', 'embedding_server.py', 'atomic_files.py')]
         bindings += [p for p in (embedding_config,embedding_manifest,maintenance) if p.is_file()]
-        local_gpu = not route.get('endpoint') and route.get('device')=='cuda'
+        local_gpu = not route.get('endpoint') and route.get('device') in {'cuda','cuda-desktop'}
         programs['knowledge-embedding'] = dict(
             python=str(conversion_python), script=str(embedding_worker), script_sha256=sha(embedding_worker),
             installed_root=str(root), resource_kind='gpu' if local_gpu else 'cpu', gpu_key='GPU:0',
             requirement=dict(extra_private_bytes=(1 if route.get('endpoint') else 17)*1024**3,
                              extra_physical_bytes=(1 if route.get('endpoint') else 10)*1024**3,
-                             extra_gpu_mib=6144 if local_gpu else 0),
+                             extra_gpu_mib=(10240 if route.get('device')=='cuda-desktop' else 6144) if local_gpu else 0),
             runtime_files={str(p):sha(p) for p in bindings})
+        if not route.get('endpoint'):
+            programs['knowledge-embedding']['exclusive_slot']='local-qwen3-embedding-4b'
+            if route.get('device')=='cuda-desktop':
+                programs['knowledge-embedding'].update(preload_gpu_mib=13312,preload_ram_mib=16384)
     value = dict(schema='ekb-run-manager-registry-v1', programs=programs, adaptive_dispatch=True,
                  resource_policy=dict(module_path=str(policy), sha256=sha(policy), gpu_index=0, mode=mode))
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2).encode('utf-8')

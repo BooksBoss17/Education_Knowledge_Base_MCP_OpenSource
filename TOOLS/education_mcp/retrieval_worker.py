@@ -6,11 +6,46 @@ import os
 from pathlib import Path
 import runpy
 import sys
+import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from retrieval_index import index_root,scope_list
 from embedding_api import open_api
 from retrieval_vectors import QUERY_PREFIX,build_vectors,recipe
+
+def maintain_vectors(client,ws,model_path,scope,payload):
+    from index_maintenance import state
+    from embedding_api import settings
+    from retrieval_vectors import PROGRAM
+    root=index_root(ws)
+    status=state(ws,root,scope,model_path)
+    if status["lexical"]!="ready" or status["version"]!=payload["version"] or status.get("recipe")!=payload["recipe"]:
+        return {"superseded":True}
+    local=not settings(model_path).get("endpoint")
+    limit=payload["max_new_vectors"]
+    first_commit=None
+    next_poll=0
+    def should_yield(encoded):
+        nonlocal first_commit,next_poll
+        now=time.monotonic()
+        if first_commit is None:
+            first_commit=now
+        elapsed=now-first_commit
+        if elapsed>=90:
+            return True
+        if now>=next_poll:
+            next_poll=now+2
+            waiting=client.list(states=["QUEUED","WAITING_RESOURCES"],limit=20)
+            for job in waiting:
+                if job["program_id"]==PROGRAM and (job["payload"].get("action")=="query" or encoded>=128 or elapsed>=60):
+                    return True
+        return False
+    with open_api(model_path) as api:
+        result=build_vectors(root,scope,status["recipe"],api.encode,
+                             budget=4*limit if local else limit,expected_version=payload["version"],
+                             yield_checkpoint=should_yield if local else None)
+        result["http_calls"]=api.calls
+    return result
 
 def main():
     parser=argparse.ArgumentParser()
@@ -41,13 +76,7 @@ def main():
             if job["program_id"]!=EMBEDDING:
                 raise ValueError("Incorrect embedding registration")
             scope,=scope_list(payload["scope"])
-            status=state(ws,index_root(ws),scope,model_path)
-            if status["lexical"]=="ready" and status["version"]==payload["version"] and status.get("recipe")==payload["recipe"]:
-                with open_api(model_path) as api:
-                    output=build_vectors(index_root(ws),scope,status["recipe"],api.encode,budget=payload["max_new_vectors"])
-                    output["http_calls"]=api.calls
-            else:
-                output={"superseded":True}
+            output=maintain_vectors(client,ws,model_path,scope,payload)
             output["next"]=schedule(client,ws,scope,"both",model_path)
         atomic_json(path.parent/"index-result.json",output)
         return

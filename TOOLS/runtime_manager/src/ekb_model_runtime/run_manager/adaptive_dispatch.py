@@ -116,9 +116,14 @@ def capacity(host, gpu, active):
     return result
 
 
-def decide(job, active, cap, gpu):
+def decide(job, active, cap, gpu, programs=None):
     """Classify one ready job against this sample. Caller launches at most one per tick."""
     kind = job.get("resource_kind")
+    program = (programs or {}).get(job.get("program_id"), {})
+    if programs:
+        slot = program.get("exclusive_slot")
+        if slot and any(programs.get(other.get("program_id"), {}).get("exclusive_slot")==slot for other in active):
+            return "WAIT", "REGISTERED_MODEL_SLOT_IN_USE"
     req = job["requirement"]
     gpu_demand = req["extra_gpu_mib"] * MIB
     if kind == "cpu" and gpu_demand:
@@ -133,6 +138,14 @@ def decide(job, active, cap, gpu):
             return "CAPACITY_INSUFFICIENT", "GPU_MAPPING_UNCONFIRMED"
         if any(other.get("resource_kind") != "cpu" for other in active):
             return "WAIT", "GPU_IN_USE_OR_EXIT_PENDING"
+        # A model's measured peak request and its pre-load free-memory floor
+        # serve different purposes. Honor both before creating its process.
+        preload_gpu = program.get("preload_gpu_mib", 0) * MIB
+        preload_ram = program.get("preload_ram_mib", 0) * MIB
+        if preload_gpu > gpu["gpu_total_bytes"] or (preload_ram and preload_ram > cap["total_physical_bytes"]):
+            return "CAPACITY_INSUFFICIENT", "MODEL_PRELOAD_EXCEEDS_DEVICE"
+        if preload_gpu > gpu["gpu_free_bytes"] or (preload_ram and preload_ram > cap["physical_free_bytes"]):
+            return "WAIT", "MODEL_PRELOAD_HEADROOM"
         reserve = max(512*MIB, min(3*GIB, gpu["gpu_total_bytes"] // 6))
         if gpu_demand + reserve > gpu["gpu_total_bytes"]:
             return "CAPACITY_INSUFFICIENT", "INSUFFICIENT_DEVICE_VRAM"
@@ -237,7 +250,7 @@ class AdaptiveDispatch:
         cap = capacity(host, gpu, active)
         for job in queued:
             kind = job.get("resource_kind")
-            decision, reason = decide(job, active, cap, gpu)
+            decision, reason = decide(job, active, cap, gpu, manager.registry["programs"])
             detected = {"decision":decision,"reasons":[reason]}
             if decision == "ADMIT":
                 observed = {**(gpu if kind != "cpu" else {}), **host}

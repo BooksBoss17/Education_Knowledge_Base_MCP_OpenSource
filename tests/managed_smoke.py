@@ -68,7 +68,7 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.17.1'
+                    assert initialization['serverInfo']['version'] == '0.18.0'
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}

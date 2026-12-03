@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.17.2",
+  "release_id": "mcp-v0.18.0",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
@@ -17,7 +17,7 @@
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
     "README.md": "db7a56798d71de95e8c6c3b0e64206f8ed1f4647a8a5d5c851b5757d2810ed1d",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
-    "server.py": "7471417fa74fb65aed5ec72a8a49b0b042ff6c0c425facda8891d278fe0a7b66",
+    "server.py": "027e9cfcb956b805dc61908943d4e679fa4c86084572435495ac916917628461",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
     "TEXTBOOK_IMPORT.md": "5efc38f308c42032f48ff3da9dfbe4e2a44aa9b555c38bdf7a9f0ac750934293",
     "textbook_import.py": "abba8dd7e43e41765654e92439e2879e4a85c8bf38cddcee16b4d043946abb69",
@@ -26,16 +26,16 @@
     "workspace_template.json": "1a61ac5507f0df3188b6f14db8d2ad222836fb5998cacac9e4a5702691bac042",
     "source_image_worker.py": "f3a0198bfde08210a9a055c543d9b9d9f9f70fb2350a5bb772e9f3b84397f290",
     "stdio_transport.py": "6ed9dc8788bdbe910561b97451afaa3cbaf659d2d23fd6cc7eacd18bb852144e",
-    "KNOWLEDGE_SEARCH.md": "b173ace499afb862236ee01747309da39be851882e5f629162e8014c1d6f3da5",
+    "KNOWLEDGE_SEARCH.md": "e4bcdd9cedffdfdf443e21d20d83351434b3c1c068a12631ac693bc3c1cc25ac",
     "retrieval_index.py": "33ed2ae85c6f2d66157e68b349571a0ab4c0ca30cf646a9621e250c0a5cdbf69",
-    "embedding_server.py": "32e398c854329fd7c0e8bd08bfbe77488af0a30bfc760746ebb44bd64e729998",
-    "embedding_api.py": "00d1306c3c52fec3ccb3e5e98baa9786d292ed7a3433f0b98f29d23f82668407",
+    "embedding_server.py": "f28884250e8b547424f0775c512ab73cedc03711e852359e76eff80943469f5d",
+    "embedding_api.py": "c0881146f0a8e2955d2083f9750eb3904aead5a738cbf460421b776b4f034016",
     "knowledge_retrieval.py": "56fbfaf71285f53a04e69ebd96351ce7d893d859d8ef049b576c45acdf62bcc3",
-    "retrieval_vectors.py": "2ab19ab6be6cc7f636797c7a9d77f0da3405885e04384b88637809c904e083ff",
-    "retrieval_worker.py": "77357d15c051bed25b5d67bd6029f87c1074fb1c117265ccc0ce9496fe9a6494",
+    "retrieval_vectors.py": "1f8f6447ba7db8add4cc2ac51df46ae08c2bb08cc3cf8e9dd37a3172846c4dce",
+    "retrieval_worker.py": "4cb99a23bbae84e9a74a14ccbcd9bce6d5cfc30a97af0ef313c37c3d691fb961",
     "retrieval_sources.py": "198e990067242db335c7d5cd007220fdce146b72e7a5c3fdbd4b0e62df93e788",
-    "index_maintenance.py": "acdbc5999a844803183c8edc76c45daf3ebe3f6d4af5493922a429c1e9ec4743",
-    "retrieval_jobs.py": "d469ea8629fcfd59286c200206d18d4e9916499f86c74a735ccc204e96b9c740"
+    "index_maintenance.py": "4604a9a68c58ce3274454d61df69ec6dcf274c2803343accd6c4d8211d8abe6e",
+    "retrieval_jobs.py": "0ac9a85a7a8f46529d0eb2684dab2fff76d8e9fb7ef431d9a09642bbd5c79c84"
   },
   "skill_files": {
     "SKILLS/education-import-orchestrator/SKILL.md": "bee931cceff5ac303fa98cc13b466e3cea9261f1b90a2c65f09c315777422eab",
@@ -58,10 +58,10 @@
     "SKILLS/instructional-video-import/SKILL.md": "744742f6bcfa9ea8a1e209a24c2c9a62a41a7feadff49ab59dca13f1e83910d9",
     "SKILLS/instructional-video-import/scripts/video_import.py": "9c56fe5f41e0178c688a5de9d35ed7dab397f338db9d9644cd8bde84b2c97a2d"
   },
-  "bundle_version": "0.17.2",
+  "bundle_version": "0.18.0",
   "tool_manifests": {
     "TOOLS/slide_studio/RELEASE_MANIFEST.json": "7171d79ef657f2dc9c4b006ec882a835c674677dbce6b25b541e124362a60312",
-    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "cb21dd8ced5f1d60ed3ba72574c071325ede6584a908b450c74c9e466d4bbec4"
+    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "9775eb99c9fd43ac0b0d1cfb97aa7f2c23a374960aa00ce84c82d6ef1df441bb"
   },
-  "version": "0.17.1"
+  "version": "0.18.0"
 }

@@ -19,6 +19,8 @@ def recipe(model_path):
     manifest=inside(model_path,"MODEL_MANIFEST.json").read_bytes()
     if json.loads(manifest)["model_id"]!="qwen3-embedding-4b":
         raise ValueError("Unexpected embedding model")
+    if conf.get("device")=="cuda-desktop":
+        return digest(manifest+encode(["api-desktop-v1",CONFIG,"full-cuda",1,0.15]).encode())
     return digest(manifest+encode(["api-v1-half-cuda-layers",CONFIG,conf.get("device","cpu"),2]).encode())
 
 def vector_path(root,scope):
@@ -38,10 +40,12 @@ def available(root,scope,version,identity):
 def embedding_text(text):
     return IMAGE.sub(" ",text).strip()
 
-def build_vectors(root,scope,identity,encode_batch,budget=None):
+def build_vectors(root,scope,identity,encode_batch,budget=None,*,expected_version=None,yield_checkpoint=None):
     source=shard(root,scope)
     with closing(reader(source)) as db, closing(sqlite3.connect(vector_path(root,scope),timeout=60)) as out:
         version=db.execute("SELECT value FROM catalog WHERE key='version'").fetchone()[0]
+        if expected_version is not None and version!=expected_version:
+            return dict(scope=scope,version=version,encoded=0,superseded=True,complete=False)
         out.execute("PRAGMA journal_mode=WAL")
         out.executescript("""
         CREATE TABLE IF NOT EXISTS cache(k TEXT PRIMARY KEY,vec BLOB NOT NULL);
@@ -84,6 +88,8 @@ def build_vectors(root,scope,identity,encode_batch,budget=None):
                 mapping.append((version,identity,row[0],part,k))
                 if len(pending)>=8 or len(mapping)>=256:
                     flush()
+                    if yield_checkpoint and yield_checkpoint(encoded):
+                        return dict(scope=scope,version=version,encoded=encoded,complete=False)
         flush()
         out.execute("INSERT OR IGNORE INTO published VALUES(?,?)",(version,identity))
         out.commit()

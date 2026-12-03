@@ -50,6 +50,26 @@ def test_cpu_only_and_unverified_gpu_mapping():
     assert decide(job("cpu",512,128),[],capacity(machine,gpu(),[]),gpu())[0]=="CAPACITY_INSUFFICIENT"
 
 
+def test_registered_local_model_slot_serializes_cpu_jobs_only_when_shared():
+    programs={"embedding":{"exclusive_slot":"qwen"},"lexical":{}}
+    candidate={**job("cpu",512),"program_id":"embedding"}
+    active=[{**candidate,"state":"RUNNING"}]
+    cap=capacity(host(),gpu(),active)
+    assert decide(candidate,active,cap,gpu(),programs)==("WAIT","REGISTERED_MODEL_SLOT_IN_USE")
+    assert decide({**candidate,"program_id":"lexical"},active,cap,gpu(),programs)[0]=="ADMIT"
+    assert decide(candidate,[],cap,gpu(),programs)[0]=="ADMIT"
+
+
+def test_desktop_gpu_waits_for_preload_margin_before_launch():
+    programs={"encoder":{"preload_gpu_mib":13312,"preload_ram_mib":16384}}
+    card=dict(gpu(),gpu_total_bytes=16*GIB,gpu_free_bytes=12*GIB)
+    machine=dict(host(),total_physical_bytes=64*GIB,physical_free_bytes=40*GIB)
+    request={**job("gpu",512,4096),"program_id":"encoder"}
+    cap=capacity(machine,card,[])
+    assert decide(request,[],cap,card,programs)==("WAIT","MODEL_PRELOAD_HEADROOM")
+    assert decide(request,[],cap,dict(card,gpu_free_bytes=14*GIB),programs)[0]=="ADMIT"
+
+
 def test_reserve_only_unconsumed_memory_and_vram_margin():
     running=job("gpu",4096,2048)
     running["latest_observation"]={"owned_private_bytes":3*GIB,"owned_working_bytes":GIB}

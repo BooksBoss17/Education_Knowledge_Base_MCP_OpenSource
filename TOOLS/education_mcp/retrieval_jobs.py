@@ -16,7 +16,7 @@ ACTIVE={"QUEUED","WAITING_RESOURCES","STARTING","RUNNING","CANCEL_REQUESTED"}
 def submit(service,action,identity,**params):
     client=manager(service)
     job=client.submit(PROGRAM,service.workspace,{"action":action,"recipe":identity,**params},
-                      config_fingerprint=identity,wait_timeout=8 if action=="query" else 300,
+                      config_fingerprint=identity,wait_timeout=180 if action=="query" else 3600,
                       run_timeout=300 if action=="query" else 21600,**task_binding(service))
     while job["state"] in ACTIVE:
         time.sleep(.25 if action=="query" else 1)

@@ -128,11 +128,12 @@ def queue(client,ws,root,scope,phase,payload,token):
             if old[0]==token and job["state"]=="INTERRUPTED":
                 retry=job["job_id"]
         program=PROGRAM if phase=="lexical" else vectors.PROGRAM
+        wait_seconds=3600 if phase=="vector" else 300
         job=client.submit(program,ws,payload,scope_key=token,config_fingerprint=token,
-                          retry_of=retry,run_timeout=3600,wait_timeout=300)
+                          retry_of=retry,run_timeout=3600,wait_timeout=wait_seconds)
         if job.get("retry_required"):
             job=client.submit(program,ws,payload,scope_key=token,config_fingerprint=token,
-                              retry_of=job["job_id"],run_timeout=3600,wait_timeout=300)
+                              retry_of=job["job_id"],run_timeout=3600,wait_timeout=wait_seconds)
         conn.execute("INSERT OR REPLACE INTO jobs VALUES(?,?,?)",(phase,token,job["job_id"]))
         return job["job_id"]
 

@@ -1,5 +1,6 @@
 """OpenAI-compatible embedding client and scoped lifecycle of the optional local API."""
 import json
+import errno
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,6 +8,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -26,8 +28,8 @@ def settings(model_path):
             raise ValueError("External embedding endpoint requires TLS")
         if not conf.get("revision"):
             raise ValueError("Pin the deployed API model revision")
-    elif conf.get("device","cpu") not in {"cpu","cuda"}:
-        raise ValueError("Device must be cpu or cuda")
+    elif conf.get("device","cpu") not in {"cpu","cuda","cuda-desktop"}:
+        raise ValueError("Device must be cpu, cuda or cuda-desktop")
     return conf
 
 class NoRedirect(HTTPRedirectHandler):
@@ -72,23 +74,59 @@ class Client:
         return vectors/norms
 
 @contextmanager
-def local_model_slot():
+def local_model_slot(wait_seconds=180):
     path=Path(tempfile.gettempdir())/"ekb-qwen3-embedding-4b.lock"
     with path.open("a+b") as lock:
         if lock.tell()==0:
             lock.write(b"1")
             lock.flush()
         lock.seek(0)
-        try:
-            if os.name=="nt":
-                import msvcrt
-                msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-            else:
-                import fcntl
-                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except OSError as exc:
-            raise RuntimeError("Local embedding API is busy") from exc
+        deadline=time.monotonic()+wait_seconds
+        while True:
+            try:
+                if os.name=="nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES,errno.EAGAIN,errno.EDEADLK):
+                    raise
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("Timed out waiting for local embedding API") from exc
+                time.sleep(.25)
         yield
+
+@contextmanager
+def desktop_watchdog(proc):
+    # The server may be blocked in driver/model initialization. Observe it
+    # from the owning worker, and terminate only this worker's local server.
+    from embedding_server import DesktopGuard
+    guard=DesktopGuard()
+    stop=threading.Event()
+    failures=[]
+    def monitor():
+        try:
+            while not stop.wait(.35):
+                guard.check()
+        except Exception as exc:
+            failures.append(exc)
+            if proc.poll() is None:
+                proc.terminate()
+    thread=threading.Thread(target=monitor,daemon=True)
+    try:
+        guard.check()
+        thread.start()
+        yield
+    finally:
+        stop.set()
+        if thread.ident is not None:
+            thread.join()
+        guard.close()
+        if failures:
+            raise RuntimeError(f"Desktop protection stopped the embedding server: {failures[0]}") from failures[0]
 
 @contextmanager
 def open_api(model_path):
@@ -113,7 +151,12 @@ def open_api(model_path):
                 if proc.poll() is not None or time.monotonic()>deadline:
                     raise RuntimeError("Local embedding API startup unavailable")
                 time.sleep(.1)
-            yield Client("http://127.0.0.1:"+ready.read_text(encoding="ascii")+"/v1/embeddings",MODEL,token,timeout=240)
+            api=Client("http://127.0.0.1:"+ready.read_text(encoding="ascii")+"/v1/embeddings",MODEL,token,timeout=240)
+            if packet["device"]=="cuda-desktop":
+                with desktop_watchdog(proc):
+                    yield api
+            else:
+                yield api
         finally:
             ready.unlink(missing_ok=True)
             proc.stdin.close()
