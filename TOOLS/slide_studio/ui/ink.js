@@ -45,6 +45,61 @@ function inkCanvas(o) {
   return c;
 }
 
+function createInkClearSlider(clearPage) {
+  const track = document.createElement("div");
+  track.className = "ink-clear-track";
+  const hint = document.createElement("span"), slider = document.createElement("input");
+  Object.assign(slider, { type: "range", min: 0, max: 100, step: 1, value: 100 });
+  slider.setAttribute("aria-label", "向左滑到底清除本页笔迹");
+  track.append(hint, slider);
+  let pointer = null;
+  function reset() {
+    const id = pointer;
+    pointer = null;
+    if (id !== null && track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    slider.value = "100";
+    slider.setAttribute("aria-valuetext", "起点");
+  }
+  function setAvailable(available) {
+    reset();
+    slider.disabled = !available;
+    hint.textContent = available ? "向左滑动，清除本页笔迹" : "本页无笔迹";
+  }
+  function setPosition(value) {
+    slider.value = String(value);
+    slider.setAttribute("aria-valuetext", `已向左滑动 ${100 - slider.valueAsNumber}%`);
+    if (slider.valueAsNumber === 0) clearPage();
+  }
+  // Start only on the right-hand handle. Tapping the far end cannot clear a page.
+  track.onpointerdown = e => {
+    if (slider.disabled || pointer !== null || !e.isPrimary || e.button !== 0) return;
+    const rect = slider.getBoundingClientRect();
+    if (e.clientX < rect.right - rect.height) return;
+    e.preventDefault();
+    reset();
+    pointer = e.pointerId;
+    track.setPointerCapture(pointer);
+    slider.focus({preventScroll:true});
+  };
+  function move(e) {
+    if (pointer !== e.pointerId) return;
+    const rect = slider.getBoundingClientRect();
+    if (e.clientY < rect.top - rect.height || e.clientY > rect.bottom + rect.height) { reset(); return; }
+    const ratio = (e.clientX - rect.left - rect.height / 2) / Math.max(1, rect.width - rect.height);
+    setPosition(Math.ceil(Math.min(1, Math.max(0, ratio)) * 100));
+  }
+  track.onpointermove = move;
+  track.onpointerup = e => {
+    if (pointer === e.pointerId) { move(e); reset(); }
+  };
+  track.onpointercancel = track.onlostpointercapture = e => {
+    if (pointer === e.pointerId) reset();
+  };
+  slider.oninput = () => setPosition(slider.valueAsNumber);
+  slider.onblur = reset;
+  return { track, setAvailable };
+}
+
 function createPresenterInk(deck, finishTransition) {
   const layer = document.createElement("canvas");
   layer.className = "presenter-ink";
@@ -264,6 +319,7 @@ function createPresenterInk(deck, finishTransition) {
     parent.append(layer, ring);
     resize(scale, changed);
     if (!changed && touched.has(id)) repaint();
+    if (changed) updateSettingsButton();
   }
 
   function sample(e, last = false) {
@@ -382,6 +438,8 @@ function createPresenterInk(deck, finishTransition) {
   function updateSettingsButton() {
     settings.setAttribute("aria-expanded", String(mode === "pen" && !panel.hidden));
     eraseSettings.setAttribute("aria-expanded", String(mode === "erase" && !panel.hidden));
+    clearSlider.setAvailable(mode === "erase" && !panel.hidden &&
+      !!pages.get(page)?.some(stroke => !stroke.erase));
   }
   const palette = document.createElement("div");
   palette.className = "ink-palette";
@@ -442,9 +500,20 @@ function createPresenterInk(deck, finishTransition) {
   }
   setDiameter(eraseWidth);
   const diameter = range("擦除直径", 4, 100, eraseWidth, setDiameter);
+  const clearSlider = createInkClearSlider(() => {
+    end();
+    if (!pages.delete(page)) return;
+    const slide = deck.slides[page];
+    if (slide.order.some(id => slide.elements[id].type === "ink")) touched.add(page);
+    else touched.delete(page);
+    for (const node of parentCanvas.querySelectorAll(".ink-object")) node.hidden = true;
+    ring.hidden = true;
+    repaint();
+    clearSlider.setAvailable(false);
+  });
   const penOptions = document.createElement("div"), eraseOptions = document.createElement("div");
   penOptions.append(palette, presets, penWidth.label);
-  eraseOptions.append(modes, diameter.label);
+  eraseOptions.append(modes, diameter.label, clearSlider.track);
   panel.append(penOptions, eraseOptions);
   tools.append(pen, settings, erase, eraseSettings, panel);
   function select(tool) {

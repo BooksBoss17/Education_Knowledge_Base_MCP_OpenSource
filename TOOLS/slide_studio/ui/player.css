@@ -195,6 +195,36 @@ body {
 .ink-settings label { margin-top: 8px; gap: 8px; }
 .ink-settings input { width: 100px; accent-color: #b2e4d7; }
 .ink-settings output { min-width: 2ch; }
+.ink-clear-track {
+  --handle: 32px;
+  position: relative;
+  margin-top: 10px;
+  min-width: 174px;
+  height: 38px;
+  padding: 2px;
+  border: 1px solid #788f8b;
+  border-radius: 7px;
+  background: #243b38;
+  color: #e1f1eb;
+  touch-action: none;
+  user-select: none;
+}
+.ink-clear-track span { position: absolute; inset: 0 var(--handle) 0 0; display: grid; place-items: center; font-size: 12px; }
+.ink-settings .ink-clear-track input {
+  appearance: none; direction: ltr; display: block; position: relative;
+  width: 100%; height: var(--handle); margin: 0; padding: 0; border: 0;
+  background: transparent; pointer-events: none;
+}
+.ink-clear-track input::-webkit-slider-thumb {
+  appearance: none; width: var(--handle); height: var(--handle); border-radius: 5px;
+  background: #c5e7d9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b4840' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m11 7-5 5 5 5m6-10-5 5 5 5'/%3E%3C/svg%3E") center / 23px no-repeat;
+}
+.ink-clear-track input::-moz-range-thumb {
+  width: var(--handle); height: var(--handle); border: 0; border-radius: 5px; background: #c5e7d9;
+}
+.ink-clear-track:not(:has(:disabled)) { cursor: ew-resize; }
+.ink-clear-track:has(:disabled) { opacity: .55; }
+.ink-clear-track:focus-within { outline: 2px solid #c5e7d9; outline-offset: 2px; }
 .ink-palette button {
   width: 26px;
   height: 28px;
