@@ -15,7 +15,7 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 **给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
-核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.18.0**，发行包 **0.18.1**。
+核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.19.0**，发行包 **0.19.0**。
 
 完整模式新增分类检索、来源打开和索引维护。按教材、原卷或课件等范围查找资料，可在导入结束后刷新受影响类别。PPT 导入支持使用可页生成 HTMLPPT 和离线 HTML。详见[教学资料检索与索引](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)和[PPT 入库说明](SKILLS/ppt-import/SKILL.md)。
 

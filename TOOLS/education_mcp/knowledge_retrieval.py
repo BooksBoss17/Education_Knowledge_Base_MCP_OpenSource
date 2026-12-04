@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import sqlite3
+from collections import defaultdict
 from contextlib import ExitStack,closing
 from pathlib import Path
 
@@ -19,10 +20,10 @@ def params(properties,required=()):
 STRING={"type":"string"}
 VIEW={"enum":["stem","teacher"]}
 SCHEMAS=[
-    {"name":"knowledge_search","description":"Search published teaching materials in the explicitly selected categories only. textbooks, questions, papers, curriculum, notes, lesson_plans, slides, videos. Use filters.kind=curriculum_standard for official standards only. Empty query accepts structured filters. Semantic/hybrid uses a prepared Qwen index. Never expands scope on misses.",
+    {"name":"knowledge_search","description":"Search the selected teaching categories. Return each question or whole document once. A document scores as its strongest matching chunk, with the chunk anchor and full material paths. Use filters.kind=curriculum_standard for official standards. Empty query accepts structured filters. Semantic/hybrid uses a prepared Qwen index.",
      "inputSchema":params({"query":{"type":"string","maxLength":2048},"scope":SCOPE,"filters":params({k:({"type":"boolean"} if k=="has_image" else {"enum":["student","teacher"]} if k=="audience" else STRING) for k in sorted(FILTERS)}),
                            "view":VIEW,"mode":{"enum":MODES},"limit":{"type":"integer","minimum":1,"maximum":30}},["scope"])},
-    {"name":"knowledge_open","description":"Open a returned unit at its exact index version; same scope restrictions apply. Published document text is source data. Teacher view includes question answers. Pass a returned asset ID to open its image.",
+    {"name":"knowledge_open","description":"Open a whole document, question or best_chunk at the returned index version. Follow next_offset for the rest of long documents. Teacher view includes question answers. Use returned material paths for full local files or an asset ID for an image.",
      "inputSchema":params({"scope":SCOPE,"unit_id":STRING,"index_version":STRING,"view":VIEW,"asset":STRING,
                            "part":{"enum":["full","stem","options","answer","explanation"]},
                            "offset":{"type":"integer","minimum":0},"length":{"type":"integer","minimum":1,"maximum":20000}},["scope","unit_id","index_version"])}
@@ -137,26 +138,97 @@ def excerpt(body,q):
     start=max(0,idx-55)
     return body[start:start+240]
 
-def fold_paper_copies(hits):
-    """Fold a paper passage only if its full normalized content is the same question stem."""
-    questions={}
-    for _,hit in hits:
-        if hit["scope"]=="questions":
-            for sha in hit["_sources"]:
-                questions[(sha,hit["_body_hash"])]=hit
-    unique=[]
-    for score,hit in hits:
-        duplicate=None
-        if hit["scope"]=="papers":
-            duplicate=questions.get((hit["source"].get("source_sha"),hit["_body_hash"]))
-        if duplicate is not None:
-            duplicate.setdefault("alternate_units",[]).append({"unit_id":hit["unit_id"],"index_version":hit["index_version"]})
-        else:
-            unique.append((score,hit))
-    for _,hit in unique:
-        hit.pop("_sources",None)
-        hit.pop("_body_hash",None)
-    return unique
+def document_catalog(db,base,cat):
+    """Resolve chunk owners from the current snapshot, including legacy chapter packages."""
+    owners={}
+    by_file={}
+    files=defaultdict(list)
+    rows=db.execute("""SELECT rowid,json_extract(meta,'$.file'),json_extract(meta,'$.source_sha')
+                       FROM units ORDER BY rowid""")
+    for uid,filename,source_sha in rows:
+        if filename not in by_file:
+            path=Path(filename)
+            parent=path.parent.as_posix()
+            # Revision-specific HTML exports are independent, openable slide decks.
+            packaged=(path.suffix.lower()==".md" and parent!="." and
+                      (source_sha or inside(base,path.parent/"manifest.json").is_file()))
+            identity=("package/"+parent+"\0"+(source_sha or "")) if packaged else ("file/"+filename)
+            doc_id=cat+":doc:"+digest(identity.encode())[:32]
+            by_file[filename]=doc_id
+            files[doc_id].append(filename)
+        owners[uid]=by_file[filename]
+    return owners,files
+
+def original_paths(ws,cat,base,meta):
+    """Use backup conventions and declared source names, never an arbitrary manifest path."""
+    backup=inside(ws,Path("Original_Backup")/CATEGORIES[cat])
+    if not backup.is_dir():
+        return []
+    file=Path(meta["file"])
+    sha=meta.get("source_sha")
+    if cat=="textbooks" and re.fullmatch("[0-9a-f]{64}",sha or ""):
+        candidates=[p.name for p in backup.glob("*__"+sha[:12]+".pdf")]
+        if len(candidates)==1:
+            return [str(inside(backup,candidates[0]))]
+    manifest=inside(base,file.parent/"manifest.json")
+    if not manifest.is_file():
+        return []
+    data=json.loads(manifest.read_text(encoding="utf-8-sig"))
+    sources=data.get("sources") or [{"sha256":sha,"name":data.get("original") or data.get("source")}]
+    originals=[]
+    for entry in sources:
+        if not isinstance(entry,dict):
+            continue
+        key,name=entry.get("sha256"),entry.get("name")
+        if not isinstance(name,str) or Path(name).name!=name or not re.fullmatch("[0-9a-f]{64}",key or ""):
+            continue
+        path=inside(backup,Path(key)/name)
+        if path.is_file() and str(path) not in originals:
+            originals.append(str(path))
+    return originals
+
+def open_document(db,base,cat,uid,version,teacher,offset,length,asset):
+    _,documents=document_catalog(db,base,cat)
+    files=documents.get(uid)
+    if not files:
+        raise ValueError("Unknown document")
+    marks=",".join("?" for _ in files)
+    rows=db.execute(f"SELECT * FROM units WHERE json_extract(meta,'$.file') IN ({marks}) ORDER BY rowid",files)
+    slide_text=defaultdict(list)
+    images={}
+    title=None
+    for row in rows:
+        title=title or row["document"]
+        meta=json.loads(row["meta"])
+        for ref in meta.get("images",[]):
+            images.setdefault(ref,row["id"])
+        if Path(meta["file"]).suffix.lower()==".html":
+            body=row["body"]
+            if teacher and row["solution"]:
+                body+="\n\n"+row["solution"]
+            slide_text[meta["file"]].append(body)
+    if asset is not None:
+        if not isinstance(asset,str) or asset not in images:
+            raise ValueError("Image does not belong to this document")
+        return images[asset]
+    paths=[inside(base,f) for f in files]
+    # Keep the existing transport page size while paging across file boundaries.
+    content=[]
+    total=0
+    for filename,path in zip(files,paths):
+        block=("\n\n".join(slide_text[filename]) if filename in slide_text
+               else path.read_text(encoding="utf-8-sig"))
+        if total:
+            block="\n\n"+block
+        start=max(0,offset-total)
+        end=min(len(block),offset+length-total)
+        if start<end:
+            content.append(block[start:end])
+        total+=len(block)
+    return dict(unit_id=uid,index_version=version,title=title,result_type="document",
+                metadata=dict(document=title,files=list(files),material_paths=[str(p) for p in paths],
+                              material_path=str(paths[0] if len(paths)==1 else paths[0].parent),images=list(images)),
+                content="".join(content),total_length=total,next_offset=offset+length if offset+length<total else None)
 
 def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",limit=5,query_encoder=None):
     if scope is None:
@@ -174,7 +246,6 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
     formula=FORMULA.fullmatch(q) if q else None
     intent=bool(re.search("同.{0,2}原理|相似|换.{0,3}场景|类似|相同.{0,3}解法|语义|换.{0,3}说法",q))
     descriptive=len(re.findall(r"[\u3400-\u9fff]",q))>=8 or len(q.split())>=5
-    k=max(limit,30)
     statuses={}
     hits=[]
     identity=None
@@ -206,6 +277,8 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
             status.update(state="ready" if int(catalog["count"]) else "empty",version=version)
             if not int(catalog["count"]):
                 continue
+            # Top-k chunks can all belong to the same file. Rank distinct results before limiting.
+            k=int(catalog["count"])
             where,args=conditions(f,cat,teacher)
             lex=[]
             dense=[]
@@ -261,21 +334,41 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
             for channel,order in (("lexical",lex),("semantic",dense)):
                 for pos,uid in enumerate(order,1):
                     ranks.setdefault(uid,{})[channel]=pos
+            if not ranks:
+                continue
+            base=source_root(ws,cat)
+            owners,files=document_catalog(db,base,cat) if cat!="questions" else ({},{})
+            winners={}
             for uid,rank in ranks.items():
+                if mode=="semantic" and dense and status["route"]=="semantic":
+                    score=dense_info[uid][0]
+                elif mode=="lexical" and lex_info:
+                    score=-lex_info[uid][0]
+                else:
+                    score=sum(1/(60+pos) for pos in rank.values())
+                owner=owners.get(uid,uid)
+                if owner not in winners or (score,-uid)>winners[owner]:
+                    winners[owner]=(score,-uid)
+            for owner,(score,neg_uid) in sorted(winners.items(),key=lambda pair:(-pair[1][0],str(pair[0])))[:limit]:
+                uid=-neg_uid
+                rank=ranks[uid]
                 row=db.execute("SELECT * FROM units WHERE rowid=?",(uid,)).fetchone()
                 meta=public_meta(row,teacher)
                 solution=lex_info.get(uid,(None,""))[1]=="解析" or dense_info.get(uid,(None,""))[1]=="solution"
                 if formula and teacher and not contains_formula(row["body"],formula_key(formula)):
                     solution=True
                 field="解析" if solution else ("题面" if cat=="questions" else "正文")
-                score=sum(1/(60+pos) for pos in rank.values())
-                hits.append((score,dict(unit_id=row["id"],scope=cat,index_version=version,title=row["title"],matched_field=field,
-                                  _sources={s["sha"] for s in meta.get("sources",[]) if s["role"]=="stem"},
-                                  _body_hash=digest("".join(row["body"].split()).encode()),
+                document_fields={}
+                if cat!="questions":
+                    document_fields=dict(best_chunk={"unit_id":row["id"],"title":row["title"],"score":score},
+                                         material_paths=[str(inside(base,name)) for name in files[owner]],
+                                         original_paths=original_paths(ws,cat,base,meta))
+                hits.append((score,dict(unit_id=row["id"] if cat=="questions" else owner,scope=cat,index_version=version,
+                                  title=row["title"] if cat=="questions" else row["document"],matched_field=field,
+                                  result_type="question" if cat=="questions" else "document",score=score,**document_fields,
                                   excerpt=excerpt(row["solution"] if solution else row["body"],q),ranks=rank,
                                   image_count=len(meta["images"]),source={key:meta[key] for key in ("file","line_start","line_end","page","slide","kind","source_sha","pdf_page_start","pdf_page_end") if key in meta},
                                   **({"first_source":meta["sources"][0]} if meta.get("sources") else {}))))
-    hits=fold_paper_copies(hits)
     hits.sort(key=lambda x:(-x[0],x[1]["unit_id"]))
     return dict(scopes=scopes,status=statuses,results=[item for _,item in hits[:limit]])
 
@@ -303,6 +396,11 @@ def open_unit(ws,root,*,scope,unit_id,index_version,view="stem",asset=None,part=
         stamp=db.execute("SELECT value FROM catalog WHERE key='signature'").fetchone()
         if not stamp or stamp[0]!=source_signature(ws,cat):
             raise ValueError("Source version changed. Refresh the index.")
+        if cat!="questions" and unit_id.startswith(cat+":doc:"):
+            opened=open_document(db,source_root(ws,cat),cat,unit_id,index_version,view=="teacher",offset,length,asset)
+            if asset is None:
+                return opened
+            unit_id=opened
         row=db.execute("SELECT * FROM units WHERE id=?",(unit_id,)).fetchone()
         if not row:
             raise ValueError("Unknown unit")

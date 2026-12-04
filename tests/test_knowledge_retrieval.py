@@ -109,7 +109,7 @@ class RetrievalTest(unittest.TestCase):
             res=self.find("notes",query)
             self.assertEqual(res["status"]["notes"]["route"],"exact")
             self.assertEqual(len(res["results"]),1)
-            self.assertIn(found,res["results"][0]["title"])
+            self.assertIn(found,res["results"][0]["best_chunk"]["title"])
         self.assertFalse(self.find("notes","$v=a^3$")["results"])
 
     def test_slides_and_video(self):
@@ -118,7 +118,7 @@ class RetrievalTest(unittest.TestCase):
         self.build("slides","videos")
         self.assertEqual(self.find("slides","纸带")["results"][0]["source"]["slide"],1)
         self.assertEqual(self.find("slides","错误")["results"],[])
-        self.assertIn("00:14",self.find("videos","计时器")["results"][0]["title"])
+        self.assertIn("00:14",self.find("videos","计时器")["results"][0]["best_chunk"]["title"])
 
     def test_vector_recovery_and_filter_before_dense_ranking(self):
         import numpy as np
@@ -140,6 +140,59 @@ class RetrievalTest(unittest.TestCase):
         self.assertIn("stale",res["status"]["notes"]["semantic_status"])
         second=retrieval_vectors.build_vectors(self.root,"notes",identity,lambda texts:np.stack([a for _ in texts]))
         self.assertEqual(second["encoded"],1)
+
+    def test_rank_whole_books_before_cutoff_and_open_all_chapters(self):
+        for book in ("甲书","乙书"):
+            self.write("textbooks",book+"/manifest.json",json.dumps({"title":"同名教材"}))
+            self.write("textbooks",book+"/01.md","## 导言\n开始学习")
+        texts={"甲书":"\n".join(f"## 第{i}节\n弹簧弹簧弹簧弹簧" for i in range(45)),
+               "乙书":"## 例题\n小球受到弹簧的作用"}
+        for book,body in texts.items():
+            self.write("textbooks",book+"/02.md",body)
+        self.build("textbooks")
+        hits=self.find("textbooks","弹簧",mode="lexical",limit=2)["results"]
+        self.assertEqual([h["source"]["file"].split("/")[0] for h in hits],["甲书","乙书"])
+        self.assertEqual(len({h["unit_id"] for h in hits}),2)
+        hit=hits[0]
+        self.assertEqual(hit["score"],hit["best_chunk"]["score"])
+        chunk=self.open({**hit,"unit_id":hit["best_chunk"]["unit_id"]})
+        self.assertIn("弹簧",chunk["content"])
+        self.assertNotIn("开始学习",chunk["content"])
+        parts=[]
+        offset=0
+        while offset is not None:
+            page=self.open(hit,length=43,offset=offset)
+            parts.append(page["content"])
+            offset=page["next_offset"]
+        self.assertEqual("".join(parts),"## 导言\n开始学习\n\n"+texts["甲书"])
+
+    def test_semantic_and_hybrid_take_maximum_of_same_chunk_scores(self):
+        import numpy as np
+        bodies=["精确实验","精确观测","受力情况"]
+        self.write("notes","A.md","## 一\n"+bodies[0]+"\n## 二\n"+bodies[1])
+        self.write("notes","B.md","## 三\n"+bodies[2])
+        self.build("notes")
+        identity=retrieval_vectors.recipe(self.model)
+        def encode(texts):
+            vectors=[]
+            for t in texts:
+                sim=next(v for s,v in zip(bodies,[0.1,0.7,0.8]) if s in t)
+                a=np.zeros(2560,dtype=np.float32);a[0]=sim;a[1]=(1-sim**2)**.5
+                vectors.append(a)
+            return vectors
+        retrieval_vectors.build_vectors(self.root,"notes",identity,encode)
+        q=np.zeros(2560,dtype=np.float32);q[0]=1
+        opts=dict(query_encoder=lambda *args:q,limit=2)
+        hits=self.find("notes","精确实验",mode="semantic",**opts)["results"]
+        self.assertEqual([h["title"] for h in hits],["B","A"])
+        self.assertAlmostEqual(hits[1]["score"],.7,places=5)
+        self.assertIn("精确观测",hits[1]["excerpt"])
+        hits=self.find("notes","精确实验",mode="hybrid",**opts)["results"]
+        a=next(h for h in hits if h["title"]=="A")
+        # Text 1 wins lexical, text 2 wins A's semantic channel:
+        # fusing the two independent channel maxima would overstate A's score.
+        self.assertAlmostEqual(a["score"],max(1/61+1/63,1/62+1/62))
+        self.assertEqual(a["score"],a["best_chunk"]["score"])
 
 if __name__=="__main__":
     unittest.main()
