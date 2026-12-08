@@ -23,8 +23,26 @@ function slideWheelDelta(event) {
   return deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? innerHeight : 1);
 }
 
+function isSlideArrow(event) {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) ||
+      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return false;
+  const target = event.target;
+  return !(target instanceof Element && (target.isContentEditable ||
+    target.closest('input,textarea,select,audio,video,[role="slider"],[role="spinbutton"],[role="tablist"],[role="listbox"],[role="menu"],[role="radiogroup"]')));
+}
+
 /* Interactive content runs in a document with a separate, opaque origin. */
 const StudioComponent = (() => {
+  // Register after the embedded page has installed its own keyboard handlers.
+  const frameArrows = `addEventListener("load", () => {
+    const eligible = ${isSlideArrow.toString()};
+    addEventListener("keydown", event => {
+      if (!eligible(event) || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      parent.postMessage({type:"studio-arrow",key:event.key}, "*");
+    });
+  }, {once:true});`;
   function officeFormula(xml) {
     const ns = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
@@ -65,7 +83,8 @@ const StudioComponent = (() => {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-    const bridge = presenting ? "<script>addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" : "";
+    const bridge = presenting ? "<script>" + frameArrows +
+      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" : "";
     try {
       const response = await fetch(url);
       if (!response.ok) throw Error("无法读取网页");
@@ -111,7 +130,7 @@ const StudioComponent = (() => {
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
     const wheelBridge = wheelNavigation
-      ? slideWheelDelta.toString() +
+      ? frameArrows + slideWheelDelta.toString() +
         ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
         "const delta=slideWheelDelta(event);if(!delta)return;event.preventDefault();" +
         "parent.postMessage({type:'studio-wheel',delta},'*');" +

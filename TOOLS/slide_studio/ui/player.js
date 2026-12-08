@@ -511,6 +511,20 @@ window.Classpage = (() => {
       dialog.showModal();
       yes.focus();
     };
+    function goToPage(index) {
+      if (index < 0 || index >= deck.order.length || (index === page && step === 0)) return;
+      page = index;
+      step = 0;
+      draw(true);
+    }
+    function navigateArrow(key) {
+      switch (key) {
+        case "ArrowLeft": previous(); break;
+        case "ArrowRight": next(); break;
+        case "ArrowUp": goToPage(page - 1); break;
+        case "ArrowDown": goToPage(page + 1); break;
+      }
+    }
     const key = (e) => {
       if (deciding || menu.visible) return;
       if (e.key === "Escape" && opts.close) {
@@ -520,23 +534,20 @@ window.Classpage = (() => {
       }
       if (controls.contains(e.target) &&
           (e.target.matches("input") || (e.key === " " && e.target.closest("button")))) return;
-      if (["ArrowRight", " ", "PageDown"].includes(e.key)) {
+      if (isSlideArrow(e)) {
+        e.preventDefault();
+        navigateArrow(e.key);
+      } else if ([" ", "PageDown"].includes(e.key)) {
         e.preventDefault();
         next();
-      }
-      if (["ArrowLeft", "PageUp"].includes(e.key)) {
+      } else if (e.key === "PageUp") {
         e.preventDefault();
         previous();
       }
     };
     const lens = presenterLens(stage, button, () => ink.deactivate());
     ink.tools.addEventListener("click", () => { if (ink.enabled) lens.close(); });
-    const menu = presenterMenu(stage, deck, () => page, index => {
-      if (index < 0 || index >= deck.order.length || (index === page && step === 0)) return;
-      page = index;
-      step = 0;
-      draw(true);
-    }, () => requestExit(opts.close || dispose), button);
+    const menu = presenterMenu(stage, deck, () => page, goToPage, () => requestExit(opts.close || dispose), button);
     function openMenu(x, y) {
       if (deciding) return;
       ink.end();
@@ -639,9 +650,13 @@ window.Classpage = (() => {
     }
     function componentMessage(event) {
       const data = event.data;
-      if (deciding || !["studio-wheel","studio-contextmenu","studio-web-exit"].includes(data?.type)) return;
+      if (deciding || !["studio-wheel","studio-contextmenu","studio-web-exit","studio-arrow"].includes(data?.type)) return;
       const frame = [...canvas.querySelectorAll("iframe.component-frame, iframe.web-page-frame")].find(f => f.contentWindow === event.source);
       if (!frame) return;
+      if (data.type === "studio-arrow") {
+        if (!menu.visible && document.activeElement === frame) navigateArrow(data.key);
+        return;
+      }
       if (data.type === "studio-web-exit" && frame.classList.contains("web-page-frame")) { requestExit(); return; }
       if (data.type === "studio-contextmenu" && Number.isFinite(data.x) && Number.isFinite(data.y)) {
         const rect = frame.getBoundingClientRect();

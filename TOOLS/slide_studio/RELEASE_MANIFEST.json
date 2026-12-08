@@ -1,12 +1,11 @@
 {
-  "release_id": "mcp-v0.18.1",
+  "release_id": "mcp-v0.19.1",
   "product": "可页",
-  "version": "1.6.4",
-  "source_commit": "7879aca9b51bf0030a625b87e3a1d22d31c3cc7f",
+  "version": "1.6.5",
   "files": {
     "LICENSE": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",
     "NOTICE": "0af955c2cde4e20265a386b8cf1a044040c34f8eec9e08185aa8a8b4934116ba",
-    "README.md": "b45f5e7671b93f3b543e96cc58c95d4536a648ce1520e62e57d5d772697b3c5a",
+    "README.md": "0cfc39cf904bd8a4c0431f392d2bd3af6d4c3fe535cc4192e60d7abda1545b53",
     "StudioMatte.cs": "a72a7bb2c81c463ea1e756aefa9e1074075590777f59c26bb13c39fffbe89578",
     "agent_worker.py": "389fa3725596a5a3806d5277398d6873cf66bd5425a8c9e9eeaedfc51d0ddb87",
     "authoring.py": "5040065ea5fbdb20b2646cbaa163136afd1630bfb1f44337c07085444adc8b4e",
@@ -16,7 +15,7 @@
     "dsh_wake.cjs": "207e8fd9a53a6e2a3de1e659f7fd93a342b9dfb58dca02ccbd8ee07def1d9dcc",
     "equations.py": "3a78d0a74b70c27545a243a5e034b0b3f676a3e484aa003d2d7eb8e8bb742d32",
     "example.py": "3da2e61bab3d0309f2865300ccd9c576dce96553d64888748057415c77dc7b9a",
-    "mcp_stdio.py": "5a24e1536024ca37833ff308f50f679800a273ab2246b75327ec6547d8f79f69",
+    "mcp_stdio.py": "650a43d21e8ce1b707a7bd5ed68312ad5727cf9c0835abce5c9bb08d7029fb21",
     "motion.py": "be496479a6acb07576ff3e242cd7b0d0af465ea02422db399c8d77aef3da3203",
     "package_deck.py": "fc4a5deb5c1b351aa74922e260727c49e538ba9370287a625cdc3fb6c3e6be97",
     "plugin/mcp_tool.py": "f21538348d10834e7eddcb9a69471c5eb578076323d6c7b2aaef4c49c91e5ae0",
@@ -34,18 +33,19 @@
     "templates/earth.png": "a9c172ef2063b9c32ba473bc72701bbf12c1f87e6c31cfd0489b503e3bd4a107",
     "templates/refraction.html": "63f4ffadc8d2239cad0d58abc39fa23bd1ff497476b8c7374917b89ddcee715a",
     "templates/refraction.png": "b948ffd20efa7dc742ba8960998f3fdd9f78b91f98315dc4bd63fc37c44e77bf",
-    "ui/component.js": "2dc3e40627e1401b8bbb266077e4e514a5039b881ccdd46f5e23a43f4bd8fd15",
+    "ui/component.js": "1120419f0f4ec0c487a00f2cada063bf3ecbfcdcc6a4ff4a1d25c58e38395179",
     "ui/file-changes.css": "a0f34bd1f3cc4aec4d8fa8913b49a4a1ee498dc260eb261362ae11772420ccc2",
     "ui/ink.js": "2d0a2cd527b08dde87a5eec4bb1580073a29ebfd1cd352120a4573ee1945bc2e",
     "ui/morph.js": "60cd889151fa1114155a4a0fcc4c115207c233cbbfa6821fd34d16dff6afe7cf",
     "ui/motion.js": "437bd9b2fc78225c7db5f4c18bbfcd8257ac337fa2ed967fa308da1c85090404",
     "ui/motion.json": "0b08e47d1ed45591c37f3f005a2674989d353cb80c25c3050f05e52119ec70f2",
     "ui/player.css": "cb24bef4c14d14f0b0bb57308956981a97b62798d0f9910cbf7e698141f7626e",
-    "ui/player.js": "e8db0cdadeb265a40d819b7212d474060e1351864af52b0518b2be0db3fa8d31",
+    "ui/player.js": "6699953359a302dcb79b3fed6ccbac20a9c46418210d1a77f66f488cae0c92b0",
     "ui/presenter-tools.js": "d7f5f6af9cb16f25a20bad5ebe40472f43c73abc1a38f0acefcaf96ab07ee87d",
     "ui/text-motion.js": "8b8822d54d68659513baf1643ec3c1f37a7a414300dc9bbf455781b0e088b9e1",
     "ui/web-storage.js": "2da6b116a506f0b4523427dcef7d0f2ced94817715ffcb1380765401e88548ad",
     "web_cache.py": "9273afaef756ccedb068261fdd81ed91292e1dd145db8b32f0072c9f7ee171e1",
     "wps_layers.ps1": "7ffd5dc9dd5b5ce295aaea45ef38ff6bcf2b76ba53e97d4bc17476338ddcb0ce"
-  }
+  },
+  "base_source_commit": "7879aca9b51bf0030a625b87e3a1d22d31c3cc7f"
 }
