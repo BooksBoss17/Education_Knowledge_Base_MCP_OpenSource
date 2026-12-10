@@ -146,7 +146,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.6.5"},
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.6.7"},
                               "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}
                 elif method == "ping":
                     result = {}

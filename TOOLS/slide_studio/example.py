@@ -1,163 +1,42 @@
-from deck import blank, slide, add_element, element
+"""Starter presentation for a newly initialized slide library."""
+from deck import add_element, blank, element, slide
 
 
 def example():
-    d = blank("光与折射")
-    p = d["slides"]["p1"]
-    p["title"] = "光的折射"
+    deck = blank("从提纲到演示")
+    cover = deck["slides"]["p1"]
+    cover["title"] = "从提纲到演示"
 
     def put(page, key, kind, **values):
         add_element(page, element(kind, **values), key)
 
-    put(p, "rule", "rect", name="标题线", x=58, y=74, w=54, h=4, fill="#CB663E")
-    put(
-        p,
-        "topic",
-        "text",
-        name="章节",
-        text="高中物理    /    光学",
-        x=58,
-        y=94,
-        w=385,
-        h=36,
-        size=16,
-        color="#97543F",
-        bold=True,
-    )
-    put(
-        p,
-        "title",
-        "text",
-        name="标题",
-        text="光的折射",
-        x=53,
-        y=139,
-        w=433,
-        h=111,
-        size=78,
-        font="serif",
-        bold=True,
-    )
-    put(
-        p,
-        "lead",
-        "text",
-        name="导语",
-        text="光穿过两种介质的界面时，\n传播方向会怎样改变？",
-        x=58,
-        y=290,
-        w=400,
-        h=115,
-        size=24,
-        color="#465954",
-    )
-    put(p, "water", "rect", name="水", x=490, y=260, w=410, h=166, fill="#C7E3DB")
-    put(p, "surface", "line", name="介质界面", x=490, y=260, w=410, h=2, fill="#639589")
-    put(p, "normal", "line", name="法线", x=705, y=110, w=2, h=290, fill="#A3B2A9")
-    put(
-        p,
-        "incoming",
-        "arrow",
-        name="入射光线",
-        x=546,
-        y=188,
-        w=188,
-        h=6,
-        rotation=46,
-        fill="#C35D39",
-    )
-    put(
-        p,
-        "outgoing",
-        "arrow",
-        name="折射光线",
-        x=672,
-        y=318,
-        w=145,
-        h=6,
-        rotation=57,
-        fill="#227566",
-    )
-    put(
-        p,
-        "airlabel",
-        "text",
-        name="空气标注",
-        text="空气",
-        x=829,
-        y=221,
-        w=60,
-        h=30,
-        size=17,
-        color="#67756D",
-    )
-    put(
-        p,
-        "waterlabel",
-        "text",
-        name="水标注",
-        text="水",
-        x=837,
-        y=282,
-        w=45,
-        h=30,
-        size=17,
-        color="#416D63",
-    )
-    put(
-        p,
-        "caption",
-        "text",
-        name="图注",
-        text="图 1　光从空气斜射入水",
-        x=507,
-        y=449,
-        w=390,
-        h=24,
-        size=14,
-        color="#68766D",
-        align="center",
-    )
-    for i, (title, txt) in enumerate(
-        [
-            (
-                "折射定律",
-                "折射光线、入射光线与法线在同一平面内。\n\nn₁ sin θ₁ = n₂ sin θ₂",
-            ),
-            (
-                "课堂思考",
-                "如果让光沿折射光线的方向反向传播，\n它将沿怎样的路径离开水面？",
-            ),
-        ],
-        2,
-    ):
+    put(cover, "rule", "rect", name="标题线", x=58, y=92, w=54, h=4, fill="#177866")
+    put(cover, "topic", "text", name="标签", text="可页使用示例", x=58, y=109, w=340, h=32,
+        size=18, color="#376B60", bold=True)
+    put(cover, "title", "text", name="标题", text="从提纲到演示", x=53, y=163, w=465, h=95,
+        size=55, bold=True, color="#173C37")
+    put(cover, "lead", "text", name="导语", text="与 Agent 一起整理思路、编辑页面，\n把演示分享给观众。",
+        x=58, y=288, w=460, h=94, size=24, color="#45665E")
+
+    for i, (name, caption) in enumerate([("提纲", "明确要传达的信息"), ("编辑", "调整内容与呈现顺序"), ("放映", "按观众的视角检查")]):
+        y = 82 + i * 126
+        put(cover, f"card{i}", "rect", name=name+"底板", x=540, y=y, w=351, h=98, fill="#E8F2EE")
+        put(cover, f"heading{i}", "text", name=name, text=name, x=564, y=y+10, w=290, h=37,
+            size=27, bold=True, color="#126B5C")
+        put(cover, f"detail{i}", "text", name=name+"说明", text=caption, x=564, y=y+52, w=300, h=34,
+            size=19, color="#35594F")
+        if i < 2:
+            put(cover, ("incoming","outgoing")[i], "line", name="流程连接线", x=564,y=y+98,
+                w=2,h=28,fill="#6A9C8F")
+
+    for i, (title, body, note) in enumerate([
+        ("给 Agent 一条具体的修改意见", "选中要修改的对象，在协作对话里说明目标。", "例如：把这一页的三条结论依次呈现，每次点击显示一条。"),
+        ("交付可编辑或可放映的文件", "用 HTMLPPT 保留可编辑的页面、素材和动画。", "分享时可以导出为 HTML，观众用浏览器就能离线放映。"),
+    ], 2):
         page = slide(title)
-        put(
-            page,
-            "heading",
-            "text",
-            name="标题",
-            text=title,
-            x=70,
-            y=78,
-            w=760,
-            h=100,
-            size=58,
-            font="serif",
-            bold=True,
-        )
-        put(
-            page,
-            "body",
-            "text",
-            name="正文",
-            text=txt,
-            x=75,
-            y=228,
-            w=810,
-            h=215,
-            size=30,
-        )
-        d["slides"][f"p{i}"] = page
-        d["order"].append(f"p{i}")
-    return d
+        put(page,"heading","text",name="标题",text=title,x=58,y=84,w=840,h=88,size=44,bold=True,color="#173C37")
+        put(page,"body","text",name="正文",text=body,x=60,y=214,w=828,h=94,size=28,color="#30584F")
+        put(page,"note","text",name="说明",text=note,x=60,y=345,w=828,h=85,size=22,color="#536A63")
+        deck["slides"][f"p{i}"] = page
+        deck["order"].append(f"p{i}")
+    return deck

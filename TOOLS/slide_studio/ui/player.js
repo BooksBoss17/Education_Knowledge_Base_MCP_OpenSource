@@ -237,7 +237,7 @@ window.Classpage = (() => {
         }
         return;
       }
-      const frames = StudioMotion.frames(s, box);
+      const frames = StudioMotion.frames(s, box, slide.elements[s.target]);
       const finish = () => {
         if (spec.group === "out") node.style.visibility = "hidden";
         else if (spec.group === "in") node.style.visibility = "visible";
@@ -248,6 +248,12 @@ window.Classpage = (() => {
       };
       if (spec.group === "in" || spec.group === "out")
         node.style.visibility = "visible";
+      if (animated && s.duration && spec.name === "Peek") {
+        // Reveal the moving object through its stationary bounds.
+        const mask = node.parentElement.animate([{clipPath: "inset(0%)"}, {clipPath: "inset(0%)"}],
+          {duration: s.duration * 1000});
+        running.push(mask);
+      }
       if (animated && s.duration && s.unit) {
         const stop = studioTextMotion(
           node,
@@ -298,7 +304,7 @@ window.Classpage = (() => {
       }
       const animation = node.animate(frames, {
         duration: s.duration * 1000,
-        easing: spec.group === "path" ? "linear" : "ease-out",
+        easing: spec.group === "path" || StudioMotion.nativeParameters(s) ? "linear" : "ease-out",
       });
       running.push(animation);
       animation.onfinish = finish;
@@ -348,12 +354,14 @@ window.Classpage = (() => {
     controls.classList.add("show-controls");
     let canvas = el("div"),
       underlay = null,
-      transitionAnimation = null;
+      transitionAnimation = null,
+      finishMorph = null;
     const status = el("span"),
       notes = el("aside", "speaker-notes");
     notes.hidden = true;
     stage.replaceChildren(canvas, notes);
     function finishTransition() {
+      finishMorph?.();
       if (transitionAnimation?.playState === "running") transitionAnimation.finish();
     }
     const ink = createPresenterInk(deck, finishTransition);
@@ -388,6 +396,8 @@ window.Classpage = (() => {
       if (change || instant) ink.end();
       cancel();
       if (change) {
+        finishMorph?.();
+        finishMorph = null;
         transitionAnimation?.cancel();
         underlay?.remove();
         underlay = null;
@@ -438,7 +448,7 @@ window.Classpage = (() => {
           h: deck.height,
         });
         if (underlay && current().transition.startsWith("page-Morph")) {
-          StudioMorph(
+          finishMorph = StudioMorph(
             underlay.shadowRoot.querySelector(".slide-canvas"),
             canvas,
             lastSlide,

@@ -5,6 +5,12 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
   const scale =
     canvas.getBoundingClientRect().width / parseFloat(canvas.style.width);
   if (!duration || !scale) return;
+  const running = [];
+  function animate(node, frames, options) {
+    const animation = node.animate(frames, options);
+    running.push(animation);
+    return animation;
+  }
   const rects = (root, data) =>
     [...root.querySelectorAll("[data-object]")].map((node) => {
       const id = node.dataset.object,
@@ -72,7 +78,7 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
           (from.rect.y - t.rect.y) / scale +
           "px)"
         : "none";
-      const anim = span.animate(
+      const anim = animate(span,
         [
           { transform: delta, opacity: from ? 1 : 0 },
           { transform: "none", opacity: 1 },
@@ -83,7 +89,7 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
       animatedText.add(t.face);
     }
     for (const face of animatedText)
-      face.animate([{ opacity: 0 }, { opacity: 0 }], { duration });
+      animate(face, [{ opacity: 0 }, { opacity: 0 }], { duration });
   }
   const unused = new Set(old),
     used = new Set();
@@ -93,6 +99,12 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
     (x) => x.obj.type + "|" + x.obj.name,
     (x) => x.obj.asset,
     (x) => x.obj.text && x.obj.type + "|" + x.obj.text,
+    // Older WPS packages have no group signature. Use the shape ID to break remaining name ties.
+    (x) => {
+      const local = /^s\d+-(\d+)$/.exec(x.id);
+      return local && !x.obj.morphKey && x.obj.type === "image" && /^(Group|组合)\s*\d+$/i.test(x.obj.name)
+        ? x.obj.name + "|" + local[1] : null;
+    },
   ];
   for (const key of signatures) {
     const source = new Map(),
@@ -120,9 +132,17 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
       const a = from.rect,
         b = to.rect;
       if (!a.width || !b.width || !a.height || !b.height) continue;
-      from.node.style.visibility = "hidden";
       const delta = [(a.left - b.left) / scale, (a.top - b.top) / scale];
-      to.node.animate(
+      // Both canvases participate in the dissolve. Keep their matched visuals together.
+      animate(from.node,
+        [
+          { translate: "0px 0px", scale: "1 1", transformOrigin: "top left" },
+          { translate: delta.map((d) => -d + "px").join(" "),
+            scale: b.width / a.width + " " + b.height / a.height, transformOrigin: "top left" },
+        ],
+        { duration, easing: "ease-in-out", fill: "forwards" },
+      );
+      animate(to.node,
         [
           {
             translate: delta.map((d) => d + "px").join(" "),
@@ -135,4 +155,9 @@ function StudioMorph(oldCanvas, canvas, oldSlide, slide, mode) {
       );
     }
   }
+  return () => {
+    for (const animation of running) {
+      if (animation.playState !== "idle" && animation.playState !== "finished") animation.finish();
+    }
+  };
 }

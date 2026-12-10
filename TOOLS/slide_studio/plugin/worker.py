@@ -20,7 +20,7 @@ def execute(request):
     store = Store(DEFAULT_HOME / "studio.sqlite")
     def allowed(path, scope):
         resolved = path.resolve()
-        check(any(resolved.is_relative_to(p) for p in scope), "课件路径超出配置的目录")
+        check(any(resolved.is_relative_to(p) for p in scope), "幻灯片路径超出配置的目录")
         return resolved
     if name == "import":
         src = allowed(workspace / args["path"], roots)

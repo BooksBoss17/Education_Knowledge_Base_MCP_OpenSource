@@ -459,8 +459,39 @@ const StudioMotion = (() => {
       return { translate: pt.x * box.w + "px " + pt.y * box.h + "px" };
     });
   }
-  function frames(step, box) {
+  function nativeParameters(step) {
+    const data = step.pptMotion;
+    return data?.effect === step.effect && data.direction === (step.direction || 0) ? data : null;
+  }
+  function offset(rule, position, size, extent) {
+    if (!rule) return 0;
+    const center = position + size / 2;
+    const base = rule[0] === "object" ? 0 : (rule[0] === "end" ? extent : 0) - center;
+    return base + rule[1] * size;
+  }
+  function frames(step, box, object) {
     const spec = describe(step.effect);
+    const data = nativeParameters(step);
+    if (data?.scale) return [{ scale: "1 1" }, { scale: data.scale.join(" ") }];
+    if (data?.opacity != null) return [{ opacity: data.opacity }, { opacity: data.opacity }];
+    const exiting = spec.group === "out";
+    if (object && ["Peek", "Fly", "Crawl"].includes(spec.name)) {
+      const [dx, dy] = directions[step.direction] || [0, 1];
+      function rule(direction) {
+        if (!direction || spec.name === "Peek") return ["object", direction * 1.125];
+        return [direction < 0 ? "start" : "end", direction / 2];
+      }
+      const imported = data && (data.x || data.y);
+      const x = offset(imported ? data.x : rule(dx), object.x, object.w, box.w);
+      const y = offset(imported ? data.y : rule(dy), object.y, object.h, box.h);
+      const move = [{ translate: x + "px " + y + "px" }, { translate: "0px 0px" }];
+      return exiting ? move.reverse() : move;
+    }
+    if (data?.wipe && spec.name === "Wipe") {
+      const hidden = { up: "100% 0 0 0", down: "0 0 100% 0", left: "0 0 0 100%", right: "0 100% 0 0" };
+      const wipe = [{ clipPath: "inset(" + hidden[data.wipe] + ")" }, { clipPath: "inset(0%)" }];
+      return exiting ? wipe.reverse() : wipe;
+    }
     if (spec.group === "path") return pathFrames(step.path || spec.path, box);
     if (spec.group === "accent") return emphasis(spec.name);
     const keys = entrance(spec.name, step.direction, box);
@@ -489,7 +520,7 @@ const StudioMotion = (() => {
       });
     if (/^(Drape|Curtains)/.test(name)) return entrance("Split", 16, box);
     if (/^(Crush|Fracture)/.test(name)) return maskFrames("Dissolve", dir);
-    if (/^Airplane|^Wind/.test(name))
+    if (/^Airplane|^Wind(?:Left|Right)$/.test(name))
       return from({
         transform:
           "translateX(" + (dx || 1) * 100 + "%) rotate(-14deg) scale(.6)",
@@ -553,5 +584,5 @@ const StudioMotion = (() => {
       translate: (dx || (dy ? 0 : -1)) * box.w + "px " + dy * box.h + "px",
     });
   }
-  return { describe, frames, transition };
+  return { describe, frames, transition, nativeParameters };
 })();

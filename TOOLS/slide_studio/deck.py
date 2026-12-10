@@ -7,6 +7,7 @@ import math
 import re
 import uuid
 from motion import CATALOG
+from pptx_motion import valid_motion
 from equations import normalize
 
 FORMAT = "classpage/1"
@@ -187,6 +188,8 @@ def validate(deck):
         steps = slide["steps"]
         check(isinstance(steps, list) and len(steps) <= 10000, "动画序列无效")
         for step in steps:
+            if "pptMotion" in step:
+                check(valid_motion(step["pptMotion"]), "无效 PPT 动画参数")
             if "bookmark" in step:
                 check(number(step["bookmark"], 0, 86400), "无效媒体起始秒数")
             if step.get("effect") == "component":

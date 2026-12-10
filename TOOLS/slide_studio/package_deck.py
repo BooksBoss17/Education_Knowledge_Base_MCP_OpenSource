@@ -1,4 +1,4 @@
-"""Save the classroom delivery format using the source PNGs and playable HTML."""
+"""Save the presentation package using the source PNGs and playable HTML."""
 
 from io import BytesIO
 import zipfile

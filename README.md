@@ -15,7 +15,7 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 **给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
-核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.19.0**，发行包 **0.19.1**。
+核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.19.0**，发行包 **0.19.2**。
 
 完整模式新增分类检索、来源打开和索引维护。按教材、原卷或课件等范围查找资料，可在导入结束后刷新受影响类别。PPT 导入支持使用可页生成 HTMLPPT 和离线 HTML。详见[教学资料检索与索引](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)和[PPT 入库说明](SKILLS/ppt-import/SKILL.md)。
 
@@ -27,9 +27,9 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 `complete=false` 表示有链接跳过、目录不可读或扫描中出现错误；此时给用户说明覆盖范围。子目录行也标记是否完整，无法读取的目录会标为部分统计。返回错误及跳过链接的总数和各自最多 100 条样例。盘点只读取文件系统元数据。连接时使用的 `inspect` 仍只核对已配置的框架目录。
 
-## 可页 1.6.5 与语音提供方
+## 可页 1.6.7 与语音提供方
 
-可页 1.6.5 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，并与同机操作台的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
+可页 1.6.7 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，并与同机操作台的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
 
 语音转写支持本地 Qwen 或用户配置的 HTTP 识别和对齐服务。可选择原生时间戳、独立对齐或仅转写。[语音配置和可选安装](TOOLS/speech_transcribe/README.md)
 

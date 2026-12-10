@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from equations import NS as MATH, input_for_omml
+from pptx_motion import attach_motion
 
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MIME = {
@@ -49,7 +50,9 @@ def attach(store, deck, source):
             part = links[page_ref.get("{" + REL + "}id")]
             local = relations(z, part)
             slide = deck["slides"][deck["order"][i]]
-            shapes = ET.fromstring(z.read(part)).find(".//{*}spTree")
+            slide_xml = ET.fromstring(z.read(part))
+            attach_motion(slide_xml, slide, i + 1)
+            shapes = slide_xml.find(".//{*}spTree")
             if shapes is None:
                 continue
             for shape in shapes.iter():
