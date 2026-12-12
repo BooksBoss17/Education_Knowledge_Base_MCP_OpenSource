@@ -1,4 +1,4 @@
-# 可页 1.6.7
+# 可页 1.6.9
 
 项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
 
@@ -21,6 +21,13 @@
 
 导出的幻灯片在放映时可从擦除设置向左滑到底清除当前页笔迹。
 
-放映快捷键：← 上一步，→ 下一步，↑ 上一页，↓ 下一页。上下键从目标页开头播放。
+放映时，← 和 → 切换步骤，↑ 和 ↓ 直接换页。翻页笔的 Page Up 和 Page Down 对应上一步和下一步。互动组件由鼠标操作。
 
 导入 PPTX 时可保留窥入、擦除、飞入和缓慢进入等效果的原稿参数，并保留支持的缩放倍率、不透明度与组合匹配信息。
+
+## 与可页 1.8.1 互通
+
+- 文稿可包含多块黑板。黑板和批注保存在同一份 HTMLPPT 内，黑板不占幻灯片页码。导出的 HTML 使用同一播放器，支持交互组件、平滑切换和放映批注。桌面端的防误选仅在可页放映窗口生效。
+- 可页通过 WPS 演示读取 PPT 或 PPTX，保留可编辑文字和可解析的 OMML 公式，无法直接转换的效果可采用相近效果。检查转换说明以了解具体替代。知识库归档按照宿主的 PPT 导入 Skill 执行。
+- 可通过 Codex、Claude Code、DeepSeek Harness 和 WorkBuddy 进行会话配对。配对凭据与 MCP 登记由各自宿主管理。
+- 中文备用字体 Noto Sans SC 和 Noto Serif SC 的授权文件随附在 ui/fonts 下。旧式公式解析使用 [mathtypejx MTEF](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70)，保留 [MIT 许可](keye_mtef/LICENSE)。旧式公式依赖 olefile 与 lxml，不能解析时保留外观并给出提示。

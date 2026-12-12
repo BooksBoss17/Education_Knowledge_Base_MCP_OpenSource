@@ -56,10 +56,14 @@ function hasPairingReceipt(turns) {
   return false;
 }
 async function run() {
-  if(!/^[0-9a-f-]{36}$/i.test(input.thread))return "no_thread";
+  if(input.action!=="reload" && !/^[0-9a-f-]{36}$/i.test(input.thread))return "no_thread";
   await connect();
   await rpc("initialize",{clientInfo:{name:"classpage-studio",version:"1.0"},capabilities:{experimentalApi:true}});
   transport({method:"initialized"});
+  if(input.action==="reload"){
+    await rpc("config/mcpServer/reload",null);
+    return "reloaded";
+  }
   const r=await rpc("thread/read",{threadId:input.thread,includeTurns:false});
   if(r.thread.id!==input.thread || !["active","idle"].includes(r.thread.status.type))return "not_loaded";
   if(input.action==="verify") {

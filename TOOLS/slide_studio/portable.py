@@ -9,10 +9,13 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
+import threading
 
-from deck import add_element, asset_ids, blank, check, element, slide, validate
+from deck import add_element, asset_ids, blank, check, element, slide, valid_path, validate
+from ppt_fonts import font_css
 from motion import NATIVE_EFFECT, NATIVE_TRANSITION, player_script
 
 ROOT = Path(__file__).resolve().parent
@@ -75,10 +78,14 @@ def source_fingerprint(name, digests):
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
-def read_html(store, html, name, images=None, *, reopen=False):
+def read_html(store, html, name, images=None, *, reopen=False, working_file=None):
     p = PackageReader()
     p.feed(html)
     p.close()
+    if working_file and not p.has_package:
+        with store.db() as db:
+            check(not db.execute("SELECT 1 FROM working_files WHERE path=? COLLATE NOCASE",
+                                 (str(working_file[0]),)).fetchone(), "原文件已被替换为其他格式")
     legacy = bool(p.articles and all(a.get("has_h2") and a.get("has_pre") for a in p.articles))
     if isinstance(images, Path):
         legacy = legacy and (p.numbered_image or p.templates == len(p.articles))
@@ -95,9 +102,10 @@ def read_html(store, html, name, images=None, *, reopen=False):
             for n in range(1, len(p.articles) + 1):
                 digests.append(hashlib.sha256(images[f"{n:03}.png"]).hexdigest())
         fingerprint = source_fingerprint(name, digests)
-        existing = store.source_deck(fingerprint)
-        if existing:
-            return existing
+        if not (working_file and p.has_package):
+            existing = store.source_deck(fingerprint)
+            if existing:
+                return existing
     if p.has_package:
         pack = json.loads("".join(p.text))
         d = pack["deck"]
@@ -108,6 +116,9 @@ def read_html(store, html, name, images=None, *, reopen=False):
             data = base64.b64decode(b64, validate=True)
             check(hashlib.sha256(data).hexdigest() == key, "素材校验失败")
             store.asset(head[5:-7], data)
+        if working_file:
+            from save_as import open_working_file
+            return open_working_file(store, d, *working_file, fingerprint)
         return store.create(d, fingerprint)
     if not legacy:
         check(Path(name).suffix.lower() == ".html" and p.has_markup, "请选择 HTML 网页或有效的可页幻灯片")
@@ -149,7 +160,66 @@ def read_html(store, html, name, images=None, *, reopen=False):
     return store.create(d, fingerprint)
 
 
-def from_layers(store, folder, title, source=None, *, fingerprint=None):
+def import_text_layout(obj, item):
+    """Keep one editable string. WPS provides visual line breaks and run geometry.
+
+    Offsets in the saved layout are UTF-16 units, as used by the DOM. If the
+    ranges do not cover the string, retain normal editable flowing text.
+    """
+    text=obj["text"]
+    native=item["native"]
+    obj["rotation"]=item.get("rotation",0)
+    obj["align"]={2:"center",3:"right"}.get(native["align"],"left")
+    lines=[]
+    fonts={}
+    position=0
+    unit=0
+    paragraph=0
+    for line in native["lines"]:
+        runs=[]
+        for part in line["runs"]:
+            value=part["text"]
+            offset=text.find(value,position)
+            if offset<0 or text[position:offset].strip():
+                return
+            gap=text[position:offset]
+            paragraph+=gap.count("\n")
+            unit+=len(gap.encode("utf-16-le"))//2
+            end=unit+len(value.encode("utf-16-le"))//2
+            family=part["font"] or obj["font"]
+            fonts[family]=fonts.get(family,0)+len(value.strip())
+            runs.append(dict(start=unit,end=end,x=round(part["x"]-obj["x"],4),
+                width=round(part["w"],4),font=family,size=round(part["size"],3),
+                color=part["color"],bold=part["bold"],italic=part["italic"],
+                underline=part["underline"],shift=round(part["shift"],4)))
+            unit=end
+            position=offset+len(value)
+        # WPS sometimes returns a tight ink rectangle for a single italic
+        # glyph, even when the other runs cover the full line advance.
+        normal=[p for p in line["runs"] if not p["shift"] and p["h"]>=p["size"]*.9] or line["runs"]
+        size=max(p["size"] for p in normal)
+        full=[p for p in normal if p["size"]==size]
+        top=min(p.get("y",line["top"]) for p in full)
+        bottom=min(p.get("y",line["top"])+p["h"] for p in full)
+        spacing=line.get("spacing") or 0
+        advance=size*1.2*spacing if line.get("relative") else spacing
+        if any(r["shift"] < 0 for r in runs) and abs(bottom-top-advance-size*.2)<.3:
+            bottom-=size*.2
+        lines.append(dict(top=round(top-obj["y"],4),height=round(bottom-top,4),
+                          paragraph=paragraph,runs=runs))
+    if text[position:].strip() or not lines or not fonts:
+        return
+    obj["font"]=max(fonts,key=fonts.get)
+    base=max((r for line in lines for r in line["runs"]),key=lambda r:r["end"]-r["start"])
+    obj["size"]=base["size"]
+    obj["bold"]=base["bold"]
+    obj["color"]=base["color"]
+    obj["pptText"]=dict(lines=lines,width=obj["w"],height=obj["h"],
+                         lengths=[len(p.encode("utf-16-le"))//2 for p in text.split("\n")],
+                         original={k:obj[k] for k in ("font","size","bold","color","align")})
+
+
+def from_layers(store, folder, title, source=None, *, fingerprint=None, progress=None, refresh_key=None):
     raw = json.loads((folder / "deck.json").read_text("utf-8-sig"))
     d = blank(title)
     d.update(width=raw["width"], height=raw["height"], slides={}, order=[])
@@ -162,6 +232,9 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
 
     for s in raw["slides"]:
         n = s["page"]
+        if progress:
+            total=len(raw["slides"])
+            progress(90+4*(n-1)//total,f"整理幻灯片 · 第 {n} / {total} 页")
         page = slide(f"第 {n} 页")
         page.update(
             reference=asset(s["reference"]),
@@ -176,9 +249,8 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
             page["transitionDuration"] = min(20, max(0, s.get("transitionDuration", 0.3)))
         notes = []
         for item in sorted(s["elements"], key=lambda o: o["z"]):
-            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", item["text"]).replace(
-                "\r", "\n"
-            )
+            text = re.sub(r"[\x00-\x08\x0c\x0e-\x1f]", "", item["text"]).replace(
+                "\r\n", "\n").replace("\r", "\n").replace("\x0b", "\n")
             kind = "text" if text else "image"
             if item["type"] == 19:
                 kind = "table"
@@ -190,9 +262,9 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
                         item.get("geometry"), "image"
                     )
                 )
-            if any(c in item["text"] for c in ("\x1a", "\x1b")):
+            if text and any(c in item["text"] for c in ("\x1a", "\x1b")):
                 kind = "formula"
-            if "asset" not in item and not text:
+            if "asset" not in item and not text and item["type"] != 14 and not item.get("hidden"):
                 notices.add(f"第 {n} 页未导出对象 {item['name']}，请对照原图。")
             o = element(
                 kind,
@@ -207,7 +279,16 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
             for k in ("font", "color", "bold"):
                 if item.get(k):
                     o[k] = item[k]
-            if item.get("asset"):
+            if item.get("hidden"):
+                o["pptHidden"]=True
+            if kind=="text" and item.get("native"):
+                import_text_layout(o,item)
+                if item.get("asset"):
+                    # Only the shape's decoration is rasterized, never its text.
+                    o["poster"]=asset(item["asset"])
+                    x,y,w,h=item["ink"]
+                    o["pptDecoration"]=[(x-o["x"])/o["w"],(y-o["y"])/o["h"],w/o["w"],h/o["h"]]
+            elif item.get("asset"):
                 o["asset"] = asset(item["asset"])
                 # WPS exports line heads outside the zero-width geometry of a connector.
                 # Restore their aspect ratio around the original line centre.
@@ -238,6 +319,14 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
                         "type",
                     )
                 }
+            if not o.get("pptText") and item.get("lines") and "".join("".join(item["lines"]).split()) == "".join(text.split()) and text:
+                o["pptLines"] = item["lines"]
+            if item.get("units") and (item.get("ink") or item.get("native")):
+                x,y,w,h=(o[k] for k in ("x","y","w","h"))
+                o["pptUnits"]={unit:[[round((left-x)/w,6),round((top-y)/h,6),
+                                      round(width/w,6),round(height/h,6)]
+                                     for left,top,width,height in boxes]
+                               for unit,boxes in item["units"].items()}
             add_element(page, o, item["id"])
             if text:
                 notes.append(text)
@@ -245,7 +334,19 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
         page["title"] = next(
             (t.splitlines()[0][:56] for t in notes if t.strip()), page["title"]
         )
+        group_targets={}
+        for item in s["elements"]:
+            for group in item.get("groups",[]):
+                group_targets.setdefault(group,[]).append(item["id"])
+        sequence=[]
         for step in s["sequence"]:
+            members=group_targets.get(step.get("target"))
+            if members:
+                sequence.extend(dict(step,target=member,**({"trigger":2,"delay":0} if i else {}))
+                                for i,member in enumerate(members))
+            else:
+                sequence.append(step)
+        for step in sequence:
             if step.get("target") not in page["elements"]:
                 notices.add(f"第 {n} 页部分动画的目标不可用。")
                 continue
@@ -253,6 +354,9 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
             if step["effect"] == 153 and page["elements"][step["target"]]["text"]:
                 effect = "in-NumberReveal"
             path = step.get("path", "").strip()
+            if path and not valid_path(path):
+                notices.add(f"第 {n} 页对象 {step['target']} 的非标准路径使用预设动画。")
+                path = ""
             if path and not effect:
                 effect = "custom-path"
             if not effect:
@@ -276,9 +380,15 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None):
     if source and source.suffix.lower() == ".pptx":
         from pptx_media import attach
 
-        notices.update(attach(store, d, source))
-    notices.add("复杂组合和公式初始使用 WPS 对象外观；旧式 PPT 中的媒体以封面显示。")
+        notices.update(attach(store, d, source, progress=progress))
+    if source and source.suffix.lower()==".ppt":
+        notices.add("旧式 PPT 未能生成 OOXML 副本，媒体和旧式嵌入公式保留原外观。")
     d["importReport"] = sorted(notices)
+    d["pptImportVersion"] = 2  # Native text + high-resolution WPS layers.
+    if progress:
+        progress(98,"正在保存幻灯片数据")
+    if refresh_key is not None:
+        return store.refresh_ppt_import(refresh_key, fingerprint, d)
     return store.create(d, fingerprint)
 
 
@@ -317,44 +427,116 @@ def _wps_host():
     return host
 
 
-def import_ppt(store, source, *, reopen=False):
+def _wps_progress(line, progress):
+    match=re.fullmatch(rb"KEYE (page|scan|render|timing) (\d+) (\d+) (\d+) (\d+)",line.strip())
+    if not match:
+        return
+    stage=match[1]
+    page,total,done,count=map(int,match.groups()[1:])
+    if not (1<=page<=total and done<=count):
+        return
+    # The two matte renders per object dominate conversion. Reserve the last 10% for assembly.
+    fraction=done/max(1,count)
+    within={b"page":0,b"scan":.12*fraction,b"render":.12+.86*fraction,b"timing":.98}[stage]
+    label={b"page":"读取页面",b"scan":"分析对象",b"render":"渲染对象",b"timing":"提取动画"}[stage]
+    detail=f"第 {page} / {total} 页 · {label}"
+    if count and stage in (b"scan",b"render"):
+        detail+=f" {done} / {count}"
+    progress(5+int(85*(page-1+within)/total),detail)
+
+
+def _run_wps(command, env, progress):
+    # Keep stderr separate so a warning cannot corrupt the progress records or fill the pipe.
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        command, env=env, stdout=subprocess.PIPE, stderr=errors,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ) as process:
+        deadline=threading.Timer(1200,process.kill)
+        deadline.start()
+        try:
+            for line in process.stdout:
+                if progress:
+                    _wps_progress(line,progress)
+            exit_code=process.wait()
+            if not deadline.is_alive() and exit_code:
+                raise TimeoutError("WPS 转换超时，请检查文件后重试")
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            raise
+        finally:
+            deadline.cancel()
+        if exit_code:
+            errors.seek(0)
+            raise ValueError("WPS 导出失败："+errors.read().decode(errors="replace")[-600:])
+
+
+def import_ppt(store, source, *, reopen=False, progress=None):
     check(source.suffix.lower() in {".ppt", ".pptx"}, "请选择 PPT 或 PPTX")
+    if progress:
+        progress(1,"正在读取原文件")
     with tempfile.TemporaryDirectory(prefix="classpage-wps-") as tmp:
         folder = Path(tmp)
         copy = folder / ("source" + source.suffix)
         shutil.copyfile(source, copy)
         fingerprint = None
+        existing = None
         if reopen:
             with copy.open("rb") as stream:
                 fingerprint = source_fingerprint(source.name, [hashlib.file_digest(stream, "sha256").hexdigest()])
             existing = store.source_deck(fingerprint)
-            if existing:
+            if existing and not store.needs_ppt_refresh(existing,fingerprint):
+                if progress:
+                    progress(99,"正在打开已有的幻灯片")
                 return existing
-        host = _wps_host()
-        result = subprocess.run(
-            [
-                str(host),
-                "-Sta",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:ST_SCRIPT))) -Source $env:ST_SRC -Output $env:ST_OUT",
-            ],
-            env={
-                **os.environ,
-                "ST_SRC": str(copy),
-                "ST_OUT": tmp,
-                "ST_SCRIPT": str(ROOT / "wps_layers.ps1"),
-            },
-            capture_output=True,
-            timeout=1200,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        check(
-            result.returncode == 0,
-            "WPS 导出失败：" + result.stderr.decode(errors="replace")[-600:],
-        )
-        return from_layers(store, folder, source.stem, copy, fingerprint=fingerprint)
+        if progress:
+            progress(3,"正在更新旧版 PPT 的文字和高清图层" if existing else "正在启动 WPS 并读取页面")
+        try:
+            _export_ppt(copy, folder, progress)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            # Refresh is opportunistic. A missing WPS installation should not
+            # prevent opening a previously usable local document.
+            if not existing or store.source_deck(fingerprint)!=existing:
+                raise
+            with store.db() as db:
+                store.log_change(db, existing, "PPT 更新未完成", str(exc)[:300])
+            if progress:
+                progress(99,"无法更新转换，正在打开已保留的幻灯片")
+            return existing
+        upgraded = folder / "legacy.pptx"
+        return from_layers(store, folder, source.stem, upgraded if upgraded.is_file() else copy,
+                           fingerprint=fingerprint, progress=progress, refresh_key=existing)
+
+
+def _export_ppt(copy, folder, progress):
+    host = _wps_host()
+    if copy.suffix.lower()==".pptx":
+        from pptx_media import groups_for_export
+        from xml.etree.ElementTree import ParseError
+        from zipfile import BadZipFile
+        try:
+            groups=groups_for_export(copy)
+        except (BadZipFile,ParseError,KeyError) as exc:
+            raise ValueError("无法读取 PPTX，请检查原文件是否损坏或需要密码。") from exc
+        (folder/"groups.json").write_text(json.dumps(groups),encoding="utf8")
+    _run_wps(
+        [
+            str(host),
+            "-Sta",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:ST_SCRIPT))) -Source $env:ST_SRC -Output $env:ST_OUT",
+        ],
+        env={
+            **os.environ,
+            "ST_SRC": str(copy),
+            "ST_OUT": str(folder),
+            "ST_SCRIPT": str(ROOT / "wps_layers.ps1"),
+            "ST_PYTHON": sys.executable,
+        },
+        progress=progress,
+    )
 
 
 def offline(store, key, *, deck=None):
@@ -376,8 +558,12 @@ def offline_pack(pack, copy_id=None):
     )
     return (
         "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>幻灯片</title>"
-        + marker + "<style>"
+        + marker
+        + "<link rel='icon' type='image/png' href='data:image/png;base64,"
+        + base64.b64encode((ui / "studio-mark.png").read_bytes()).decode("ascii")
+        + "'><style>"
         + (ui / "player.css").read_text("utf8")
+        + font_css(pack["deck"])
         + "</style><main id='stage'></main><nav id='controls'></nav>"
         + "<script type='application/json' id='classpage-data'>"
         + data

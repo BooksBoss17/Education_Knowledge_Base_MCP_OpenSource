@@ -11,6 +11,7 @@ PRESETS = {
     ("entr", "12"): "in-Peek", ("exit", "12"): "out-Peek",
     ("entr", "22"): "in-Wipe", ("exit", "22"): "out-Wipe",
     ("emph", "6"): "accent-GrowShrink", ("emph", "9"): "accent-Transparency",
+    ("emph", "8"): "accent-Spin",
 }
 
 
@@ -22,7 +23,7 @@ def valid_motion(data):
     if not isinstance(data, dict) or data.get("effect") not in PRESETS.values():
         return False
     effect = data["effect"]
-    allowed = ({"scale"} if effect == "accent-GrowShrink" else
+    allowed = ({"rotation"} if effect=="accent-Spin" else {"scale"} if effect == "accent-GrowShrink" else
                {"opacity"} if effect == "accent-Transparency" else
                {"wipe"} if effect.endswith("-Wipe") else {"x", "y", "wipe"})
     fields = data.keys() - {"effect", "direction"}
@@ -41,6 +42,7 @@ def valid_motion(data):
         if not (isinstance(scale, list) and len(scale) == 2 and all(bounded(v, 0, 100) for v in scale)):
             return False
     return (data.get("wipe", "up") in ("up", "down", "left", "right")
+            and bounded(data.get("rotation",0),-36000,36000)
             and bounded(data.get("opacity", 1), 0, 1))
 
 
@@ -94,6 +96,8 @@ def parameters(node, effect):
                 side = slide[1]
                 axis = "x" if side in ("Left", "Right") else "y"
                 data[axis] = ["object", -1 if side in ("Left", "Top") else 1]
+        elif kind=="animRot" and effect=="accent-Spin" and "by" in op.attrib:
+            data["rotation"]=float(op.get("by"))/60000
         elif kind == "animScale" and effect == "accent-GrowShrink":
             by = op.find("{*}by")
             if by is not None:

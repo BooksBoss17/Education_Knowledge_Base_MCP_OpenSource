@@ -9,9 +9,12 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from deck import Conflict, apply_edits, asset_ids, check, uid, validate
-from authoring import scope_of
+from authoring import check_reply_scope
 import session_link
 import web_cache
+import document_history
+import workspace_connections
+import model_profiles
 from equations import normalize, normalize_object
 
 
@@ -23,6 +26,8 @@ def edit_label(row):
     path = json.loads(row["path"])
     second = json.loads(row["second_path"] or "[]")
     prop = path[-1]
+    if path == ["boards"]:
+        return "保存黑板"
     if path == ["title"] or (path[:1] == ["slides"] and len(path) == 3 and prop == "title"):
         return "重命名幻灯片" if len(path) == 1 else "修改页标题"
     if path == ["order"]:
@@ -61,6 +66,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS working_file_sync(deck TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS working_file_sync_deleted AFTER DELETE ON decks BEGIN
+                DELETE FROM working_file_sync WHERE deck=OLD.id;
+            END;
             CREATE TRIGGER IF NOT EXISTS working_file_deleted AFTER DELETE ON decks BEGIN
                 DELETE FROM working_files WHERE deck=OLD.id;
             END;
@@ -107,6 +116,9 @@ class Store:
             """)
             db.executescript(session_link.SCHEMA)
             db.executescript(web_cache.SCHEMA)
+            db.executescript(document_history.SCHEMA)
+            db.executescript(workspace_connections.SCHEMA)
+            db.executescript(model_profiles.SCHEMA)
 
     @contextmanager
     def db(self):
@@ -118,17 +130,22 @@ class Store:
         finally:
             db.close()
 
-    def workspace_options(self, changes=None):
-        options = {"grid": True, "compact": False}
-        with self.db() as db:
+    def workspace_options(self, changes=None, *, connection=None):
+        options = {"grid": True, "compact": False, "liveComponents": True,
+                   "sendSelection": True, "holdEnterToCancel": True}
+        widths = {"railWidth", "panelWidth"}
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             if changes is not None:
                 check(isinstance(changes, dict) and all(
-                    k in options and type(v) is bool for k, v in changes.items()
-                ), "无效的工作区显示设置")
+                    (k in options and type(v) is bool) or
+                    (k in widths and type(v) is int and 0 <= v <= 1000) for k, v in changes.items()
+                ), "无效的工作区设置")
                 db.executemany("INSERT OR REPLACE INTO workspace_options VALUES (?,?)", changes.items())
-            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options WHERE name IN ('grid','compact')"):
+            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options"):
                 if name in options:
                     options[name] = bool(enabled)
+                elif name in widths and type(enabled) is int and 0 < enabled <= 1000:
+                    options[name] = enabled
         return options
 
     def asset(self, mime, content):
@@ -168,6 +185,54 @@ class Store:
         with self.db() as db:
             row = db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
             return row["deck"] if row else None
+
+    @staticmethod
+    def _pristine_ppt_cache(db, key, fingerprint):
+        # A source match can refer to a user's working document. Only upgrade
+        # untouched imports from the fixed-width WPS exporter.
+        row = db.execute("""
+            SELECT substr(a.content,1,24) AS png
+            FROM opened_sources f JOIN decks d ON d.id=f.deck
+            JOIN versions v ON v.deck=d.id AND v.revision=0
+            JOIN assets a ON a.id=json_extract(v.body,'$.slides.p1.reference')
+            WHERE f.fingerprint=? AND d.id=? AND d.revision=0 AND v.actor='导入'
+              AND json_type(v.body,'$.importReport')='array'
+              AND json_extract(v.body,'$.pptImportVersion') IS NULL
+              AND NOT EXISTS(SELECT 1 FROM working_files WHERE deck=d.id)
+              AND NOT EXISTS(SELECT 1 FROM document_saves WHERE deck=d.id AND saved_ms>0)
+              AND NOT EXISTS(SELECT 1 FROM document_checkpoints WHERE deck=d.id)
+              AND NOT EXISTS(SELECT 1 FROM editor_room_leases WHERE deck=d.id AND seen>?)
+              AND NOT EXISTS(SELECT 1 FROM session_links WHERE deck=d.id AND state IN ('pairing','bound'))
+              AND NOT EXISTS(SELECT 1 FROM api_model_presence WHERE deck=d.id AND expires>?)
+              AND NOT EXISTS(SELECT 1 FROM feedback WHERE deck=d.id AND state='pending')
+            """, (fingerprint, key, time.time()-180, time.time())).fetchone()
+        return bool(row and row["png"].startswith(b"\x89PNG\r\n\x1a\n")
+                    and int.from_bytes(row["png"][16:20], "big")==1920)
+
+    def needs_ppt_refresh(self, key, fingerprint):
+        with self.db() as db:
+            return self._pristine_ppt_cache(db, key, fingerprint)
+
+    def refresh_ppt_import(self, key, fingerprint, deck):
+        validate(deck)
+        normalize(deck)
+        with self.db() as db:
+            # Conversion runs outside the write transaction. A second window
+            # may have opened, edited or removed this document in the meantime.
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
+            if not row or row["deck"] != key:
+                raise Conflict("原导入记录已变更，请重新打开 PPT")
+            if not self._pristine_ppt_cache(db,key,fingerprint):
+                return key
+            self.verify_assets(db,deck)
+            db.execute("INSERT INTO versions VALUES(?,1,?,?)", (key,dump(deck),"更新 PPT 转换"))
+            db.execute("UPDATE decks SET revision=1,undo='[[0,1]]',redo='[]' WHERE id=?", (key,))
+            # Reopening a PPT is not a user save. Keep the original revision
+            # available without consuming a rollback slot on editor close.
+            document_history.baseline(db,key,1)
+            db.execute("UPDATE document_saves SET revision=1 WHERE deck=? AND saved_ms=0", (key,))
+            return key
 
     @staticmethod
     def insert_deck(db, deck, actor):
@@ -225,9 +290,11 @@ class Store:
             """)]
 
     def remember_source(self, key, path):
+        canonical = str(Path(path).resolve())
         with self.db() as db:
-            db.execute("INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?",
-                       (str(path), key))
+            db.execute("""INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?
+                          AND NOT EXISTS(SELECT 1 FROM working_files WHERE deck=? AND path!=? COLLATE NOCASE)""",
+                       (str(path), key, key, canonical))
 
     def home_sort(self, value=None):
         modes = ("opened", "name", "modified", "created")
@@ -250,9 +317,11 @@ class Store:
 
     @staticmethod
     def log_change(db, key, action, detail=""):
-        db.execute("""INSERT INTO file_changes(title,action,detail)
+        event=db.execute("""INSERT INTO file_changes(title,action,detail)
             SELECT json_extract(v.body,'$.title'),?,? FROM decks d JOIN versions v
             ON v.deck=d.id AND v.revision=d.revision WHERE d.id=?""",(action,detail,key))
+        if event.rowcount:
+            db.execute("INSERT INTO document_event_ids VALUES(?,?)",(event.lastrowid,key))
 
     def file_changes(self):
         with self.db() as db:
@@ -420,11 +489,13 @@ class Store:
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
             check(meta, "幻灯片不存在")
             if opened:
+                document_history.baseline(db,key,meta["revision"])
                 db.execute("INSERT OR REPLACE INTO opened_decks(deck,opened_ms) VALUES(?,?)",
                            (key, time.time_ns() // 1_000_000))
             return {
                 "id": key,
                 "revision": meta["revision"],
+                "unsaved": document_history.status(db,key,meta["revision"]),
                 "canUndo": any(pair[1] > since for pair in json.loads(meta["undo"])),
                 "canRedo": self._can_redo(json.loads(meta["redo"]), since),
                 "deck": self.version(db, key, meta["revision"]),
@@ -495,6 +566,14 @@ class Store:
             check(type(since) is int and 0 <= since <= rev, "无效的历史起点")
             result = {}
             if op == "edit":
+                if "feedbackId" in cmd:
+                    feedback = db.execute(
+                        "SELECT context FROM feedback WHERE deck=? AND id=? AND state='pending'",
+                        (key, cmd["feedbackId"]),
+                    ).fetchone()
+                    if not feedback:
+                        raise Conflict("意见已处理或不存在")
+                    check_reply_scope(json.loads(feedback["context"]), cmd["edits"], allow_page_replacement=True)
                 cur = apply_edits(cur, self.version(db, key, base), cmd["edits"], authored=authored)
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
@@ -529,8 +608,16 @@ class Store:
                     session_link.expire(db)
                     if session_link.current_link(db, key, cmd["dockRoom"]):
                         raise Conflict("此对话框的连接已变更，请确认接收会话后再发送")
-                ctx = cmd["context"]
-                scope_of(ctx)
+                ctx = session_link.message_context(db, cmd["context"])
+                attachments=ctx.get("imageAttachments",[])
+                check(isinstance(attachments,list) and len(attachments)<=64, "单条反馈最多附加 64 张图片")
+                total=0
+                for aid in attachments:
+                    check(isinstance(aid,str) and len(aid)==64, "图片附件无效")
+                    asset=db.execute("SELECT mime,length(content) FROM assets WHERE id=?",(aid,)).fetchone()
+                    check(asset and asset[0] in {"image/png","image/jpeg","image/webp","image/gif"}, "图片附件不存在")
+                    total+=asset[1]
+                check(total<=32*1024*1024,"图片附件合计超过 32 MB")
                 page = self.version(db, key, base)["slides"].get(ctx["slide"])
                 check(
                     page

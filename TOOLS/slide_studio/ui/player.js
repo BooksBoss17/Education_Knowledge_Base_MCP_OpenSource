@@ -27,10 +27,87 @@ window.Classpage = (() => {
       return null;
     }
   }
+  function fontFamily(font) {
+    if (!font || ["system-ui","serif","sans-serif","monospace"].includes(font)) return font;
+    if(/楷|kaiti/i.test(font))return [font,'KaiTi','楷体','"Noto Serif SC"', 'serif'].join(",");
+    if(/华文细黑|STXihei/i.test(font))return [font,'SimHei','"Microsoft YaHei"','"Noto Sans SC"','sans-serif'].join(",");
+    return [font,/宋|仿宋|serif|simsun|fangsong|times|cambria|楷|kaiti/i.test(font) ? '"Noto Serif SC"' : '"Noto Sans SC"'].join(",");
+  }
+
+  // Keep the editable text in the ordinary text property. Only reuse measured
+  // runs while their offsets are valid. Rewrites flow within the source box.
+  function renderNativeText(face,obj) {
+    const layout=obj.pptText, base=layout?.original;
+    if(!base || !Array.isArray(layout.lengths) || !Array.isArray(layout.lines) ||
+       !layout.lines.length || layout.lines.length>500 || !(layout.width>0 && layout.height>0))return false;
+    const text=obj.text;
+    const parts=text.split("\n");
+    if(parts.length!==layout.lengths.length || obj.align!==base.align || obj.size!==base.size ||
+       parts.some((part,i)=>part.length!==layout.lengths[i])){
+      // Reflow edited paragraphs using the current text, without losing their
+      // animation targets or resurrecting the original wording.
+      for(const value of parts){
+        const paragraph=el("div","ppt-paragraph");
+        paragraph.textContent=value;
+        if(!value)paragraph.append(el("br"));
+        face.append(paragraph);
+      }
+      return true;
+    }
+    const svg=key=>document.createElementNS("http://www.w3.org/2000/svg",key);
+    const root=svg("svg");
+    root.setAttribute("viewBox","0 0 "+layout.width+" "+layout.height);
+    root.setAttribute("preserveAspectRatio","none");
+    root.setAttribute("aria-label",text);
+    root.classList.add("ppt-text");
+    const paragraphs=[];
+    for(const line of layout.lines) {
+      if(!line || !Number.isInteger(line.paragraph) || line.paragraph<0 || line.paragraph>500 ||
+        !Array.isArray(line.runs) || !line.runs.length || !Number.isFinite(line.top+line.height))return false;
+      while(paragraphs.length<=line.paragraph){
+        const group=svg("g");group.classList.add("ppt-paragraph");
+        paragraphs.push(group);root.append(group);
+      }
+      const row=svg("g");paragraphs[line.paragraph].append(row);
+      let size=0;
+      for(const r of line.runs){
+        if(!r || !Number.isFinite(r.x+r.width+r.size+r.shift) || !Number.isInteger(r.start) ||
+          !Number.isInteger(r.end) || r.start<0 || r.end>text.length || r.start>=r.end)return false;
+        if(!r.shift)size=Math.max(size,r.size);
+      }
+      const em=size||obj.size;
+      const baseline=line.top+line.height-em*(line.height>em*1.9 ? .42 : line.height>em*1.35 ? .35 : .22);
+      for(const r of line.runs) {
+        const part=svg("text");
+        part.setAttribute("x",r.x);
+        part.setAttribute("y",baseline-r.size*r.shift);
+        if(r.width>0){
+          part.setAttribute("textLength",r.width);
+          part.setAttribute("lengthAdjust","spacingAndGlyphs");
+        }
+        Object.assign(part.style,{
+          fontFamily:fontFamily(obj.font===base.font?r.font:obj.font),
+          fontSize:r.size*(r.shift ? .65 : 1)+"px",
+          fontWeight:(obj.bold===base.bold?r.bold:obj.bold)?"700":"400",
+          fontStyle:r.italic?"italic":"normal",
+          textDecoration:r.underline?"underline":"none",
+          fill:obj.color===base.color && /^#[0-9a-f]{6}$/i.test(r.color)?r.color:obj.color,
+          whiteSpace:"pre"
+        });
+        part.textContent=text.slice(r.start,r.end);row.append(part);
+      }
+    }
+    // WPS allows lines to extend past the original shape, e.g. an overflowing
+    // last line in a fixed-height text frame. Clip at the slide, not the frame.
+    face.style.overflow="visible";
+    face.append(root);
+    return true;
+  }
   function renderObject(obj, assetURL, live = false, wheelNavigation = false) {
     const box = el("div", "layer"),
       face = el("div", "visual");
     if (obj.shape) face.dataset.geometry = obj.shape;
+    if (obj.pptHidden) box.style.display="none";
     Object.assign(box.style, {
       left: obj.x + "px",
       top: obj.y + "px",
@@ -43,6 +120,13 @@ window.Classpage = (() => {
       obj.asset &&
       obj.original &&
       Object.keys(obj.original).every((k) => obj.original[k] === obj[k]);
+    if(nativeSkin || obj.pptText) {
+      // A 4px grid is integral at Windows 125%, 150% and 175%. Keep the
+      // remainder in a transform so Chromium cannot round it before stage zoom.
+      const left=Math.floor(obj.x/4)*4,top=Math.floor(obj.y/4)*4;
+      box.style.left=left+"px";box.style.top=top+"px";
+      box.style.transform="translate("+(obj.x-left)+"px,"+(obj.y-top)+"px) rotate("+obj.rotation+"deg)";
+    }
     if (obj.type === "ink") {
       box.classList.add("ink-object");
       face.append(inkCanvas(obj));
@@ -56,6 +140,7 @@ window.Classpage = (() => {
       } else face.append(StudioComponent.create(obj, live, wheelNavigation));
     } else if (nativeSkin || (obj.type === "image" && obj.asset)) {
       const img = el("img");
+      if(nativeSkin)img.classList.add("ppt-raster");
       img.src = assetURL(obj.asset);
       img.alt = obj.name;
       img.draggable = false;
@@ -73,7 +158,7 @@ window.Classpage = (() => {
         background: obj.fill,
         color: obj.color,
         fontSize: obj.size + "px",
-        fontFamily: obj.font,
+        fontFamily: fontFamily(obj.font),
         fontWeight: obj.bold ? "700" : "400",
         textAlign: obj.align,
       });
@@ -106,7 +191,18 @@ window.Classpage = (() => {
           face.append(row);
         }
       } else {
+        if(obj.type==="text" && obj.poster && Array.isArray(obj.pptDecoration) && obj.fill==="transparent"){
+          const [x,y,w,h]=obj.pptDecoration;
+          Object.assign(face.style,{backgroundImage:'url("'+assetURL(obj.poster)+'")',
+            backgroundSize:w*100+"% "+h*100+"%",backgroundRepeat:"no-repeat",
+            backgroundPosition:(w===1?0:100*x/(1-w))+"% "+(h===1?0:100*y/(1-h))+"%"});
+        }
+        if(obj.type==="text" && renderNativeText(face,obj))return box;
         face.textContent = obj.text;
+        if (obj.type === "text" && obj.original?.text === obj.text && Array.isArray(obj.pptLines)) {
+          face.textContent = obj.pptLines.join("\n");
+          face.style.whiteSpace = "pre";
+        }
         if (obj.type === "formula") {
           face.style.fontFamily = '"Cambria Math",serif';
           const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
@@ -164,6 +260,7 @@ window.Classpage = (() => {
       last = 0,
       end = 0;
     for (const step of steps) {
+      if (step.pptTrigger) continue;
       if (step.trigger === "click") {
         group = [];
         out.push(group);
@@ -200,7 +297,17 @@ window.Classpage = (() => {
         n.firstChild,
       ]),
     );
-    for (const node of nodes.values()) {
+    function targets(s) {
+      const node=nodes.get(s.target), range=s.pptParagraph;
+      if(Array.isArray(range) && range.length===2 && range.every(Number.isInteger)) {
+        const layers=studioParagraphLayers(node,slide.elements[s.target]);
+        if(layers && range[0]>=0 && range[0]<=range[1] && range[1]<layers.length) return layers.slice(range[0],range[1]+1);
+      }
+      return [node];
+    }
+    const animatedNodes=new Set(nodes.values());
+    for(const s of slide.steps)for(const node of targets(s))animatedNodes.add(node);
+    for (const node of animatedNodes) {
       if (!initialStyles.has(node)) initialStyles.set(node, node.style.cssText);
       node.style.cssText = initialStyles.get(node);
       const counter = node.querySelector(".number-reveal");
@@ -208,13 +315,16 @@ window.Classpage = (() => {
     }
     const seen = new Set();
     for (const s of slide.steps) {
-      if (!seen.has(s.target) && StudioMotion.describe(s.effect).group === "in")
-        nodes.get(s.target).style.visibility = "hidden";
-      seen.add(s.target);
+      for(const node of targets(s)){
+        if (!seen.has(node) && StudioMotion.describe(s.effect).group === "in") node.style.visibility = "hidden";
+        seen.add(node);
+      }
     }
     function apply(s, animated, performAction) {
-      const node = nodes.get(s.target),
-        spec = StudioMotion.describe(s.effect);
+      for(const node of targets(s)) applyNode(s,node,animated,performAction);
+    }
+    function applyNode(s,node,animated,performAction) {
+      const spec = StudioMotion.describe(s.effect);
       if (spec.group === "component") {
         if (performAction)
           StudioComponent.send(node.querySelector("iframe"), s.action);
@@ -223,7 +333,9 @@ window.Classpage = (() => {
       if (spec.group === "media") {
         const media = node.querySelector("video,audio");
         if (media && performAction) {
-          if (
+          if (s.pptMediaToggle) {
+            if(media.paused) media.play().catch(()=>{}); else media.pause();
+          } else if (
             spec.name === "MediaPlay" ||
             spec.name === "MediaPlayFromBookmark"
           ) {
@@ -254,7 +366,7 @@ window.Classpage = (() => {
           {duration: s.duration * 1000});
         running.push(mask);
       }
-      if (animated && s.duration && s.unit) {
+      if (animated && s.duration && s.unit && !s.pptParagraph) {
         const stop = studioTextMotion(
           node,
           slide.elements[s.target],
@@ -317,7 +429,7 @@ window.Classpage = (() => {
         else apply(s, false, replayActions);
       }
     }
-    return () => {
+    const cancelAnimations = () => {
       timers.forEach(clearTimeout);
       textRuns.forEach((stop) => stop());
       rafs.forEach(cancelAnimationFrame);
@@ -326,6 +438,13 @@ window.Classpage = (() => {
         a.cancel();
       });
     };
+    cancelAnimations.triggerGroup = (group, instant) => {
+      for (const s of group) {
+        if (instant) apply(s,false,false);
+        else timers.push(setTimeout(()=>apply(s,true,true),s.time*1000));
+      }
+    };
+    return cancelAnimations;
   }
   function fit(canvas, holder, deck) {
     if (canvas.classList.contains("adaptive-web-page") && holder.clientWidth && holder.clientHeight) {
@@ -392,9 +511,19 @@ window.Classpage = (() => {
       }
     }
     const current = () => deck.slides[deck.order[page]];
+    const triggered = new Map(), triggerPositions = new Map();
+    let advanceTimer,advanceAt=0,remaining=null;
+    function scheduleAdvance(delay) {
+      advanceAt=performance.now()+delay;
+      advanceTimer=setTimeout(()=>{
+        advanceAt=0;
+        if(!deciding && !boards.active)goToPage(page+1);
+      },delay);
+    }
     function draw(change, instant = false) {
       if (change || instant) ink.end();
       cancel();
+      if (change || instant) {triggered.clear();triggerPositions.clear();}
       if (change) {
         finishMorph?.();
         finishMorph = null;
@@ -440,6 +569,7 @@ window.Classpage = (() => {
       if (change || instant) ink.mount(canvas, deck.order[page], scale);
       notes.textContent = current().notes || current().title;
       cancel = animate(canvas, current(), step, instant, instant);
+      for(const group of triggered.values()) cancel.triggerGroup(group,true);
       status.textContent =
         page + 1 + " / " + deck.order.length + "　·　步骤 " + step;
       if (change && current().transition !== "none") {
@@ -489,16 +619,26 @@ window.Classpage = (() => {
         };
       }
       lastSlide = current();
+      clearTimeout(advanceTimer);
+      advanceAt=0;
+      const blocks=groups(current().steps), ms=current().pptAdvanceMs;
+      if (Number.isFinite(ms) && ms>=0 && page+1<deck.order.length && step===blocks.length-1) {
+        const tail=Math.max(0,...blocks[step].map(s=>(s.time+s.duration)*1000));
+        scheduleAdvance(Math.max(ms,instant?0:tail));
+      }
     }
     let deciding = false;
     const requestExit = (leave = opts.close) => {
       if (deciding || !leave) return;
-      const edits = ink.edits();
+      const boardChanges = boards.edits();
+      const edits = [...boardChanges, ...ink.edits()];
       if (!edits.length) { leave(); return; }
       const request = Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,"0")).join("");
       deciding = true;
       const dialog = el("dialog","ink-exit"), question = el("p");
-      question.textContent = opts.inkQuestion || "保存本次放映的笔迹更改吗？";
+      question.textContent = boardChanges.length
+        ? opts.boardQuestion || "将黑板、笔迹和当前文稿的修改一起保存到同一份 HTMLPPT 文件吗？"
+        : opts.inkQuestion || "保存本次放映的笔迹更改吗？";
       dialog.setAttribute("aria-label","保存笔迹");
       let saving = false;
       const dismiss = () => { dialog.close(); dialog.remove(); deciding = false; };
@@ -527,10 +667,14 @@ window.Classpage = (() => {
       step = 0;
       draw(true);
     }
-    function navigateArrow(key) {
+    function navigateKey(key) {
+      if (boards.active) {
+        boards.move(["ArrowUp","ArrowLeft","PageUp","MediaTrackPrevious"].includes(key)?-1:1);
+        return;
+      }
       switch (key) {
-        case "ArrowLeft": previous(); break;
-        case "ArrowRight": next(); break;
+        case "ArrowLeft": case "PageUp": case "MediaTrackPrevious": previous(); break;
+        case "ArrowRight": case "PageDown": case "MediaTrackNext": next(); break;
         case "ArrowUp": goToPage(page - 1); break;
         case "ArrowDown": goToPage(page + 1); break;
       }
@@ -542,24 +686,23 @@ window.Classpage = (() => {
         requestExit();
         return;
       }
-      if (controls.contains(e.target) &&
-          (e.target.matches("input") || (e.key === " " && e.target.closest("button")))) return;
-      if (isSlideArrow(e)) {
+      const command = slideNavigationKey(e);
+      if (command) {
         e.preventDefault();
-        navigateArrow(e.key);
-      } else if ([" ", "PageDown"].includes(e.key)) {
+        if (!e.repeat) navigateKey(command);
+      } else if (e.key === " " && !e.defaultPrevented && !e.isComposing &&
+                 !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+                 !(e.target instanceof Element && (e.target.isContentEditable ||
+                   e.target.closest("input,textarea,select,button,audio,video,[role=button],[role=textbox]")))) {
         e.preventDefault();
-        next();
-      } else if (e.key === "PageUp") {
-        e.preventDefault();
-        previous();
+        if(!e.repeat)navigateKey("ArrowRight");
       }
     };
     const lens = presenterLens(stage, button, () => ink.deactivate());
     ink.tools.addEventListener("click", () => { if (ink.enabled) lens.close(); });
     const menu = presenterMenu(stage, deck, () => page, goToPage, () => requestExit(opts.close || dispose), button);
     function openMenu(x, y) {
-      if (deciding) return;
+      if (deciding || boards.active) return;
       ink.end();
       ink.closeSettings();
       menu.open(x, y);
@@ -571,7 +714,11 @@ window.Classpage = (() => {
     const screenshot = button("保存截图", async () => {
       if (deciding) return;
       deciding = true;
-      ink.end();
+      const onBoard=boards.active;
+      const target=onBoard?boards.canvas:canvas;
+      const currentInk=onBoard?boards.ink:ink;
+      currentInk.end();
+      currentInk.closeSettings();
       finishTransition();
       stage.inert = true;
       stage.classList.add("capturing-slide");
@@ -583,7 +730,11 @@ window.Classpage = (() => {
       try {
         if (opts.screenshot) {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          await opts.screenshot(canvas, page + 1);
+          await opts.screenshot(target, onBoard?boards.number:page+1, onBoard);
+        } else if (onBoard) {
+          const blob=await boards.ink.whitePNG();
+          clean();
+          await saveSlidePNG(stage.parentElement,blob,deck.title+"-黑板",boards.number);
         } else {
           const blob = await captureSlideTab(canvas);
           clean();
@@ -601,6 +752,8 @@ window.Classpage = (() => {
         screenshot.focus({preventScroll:true});
       }
     });
+    const fullscreen=button("全屏", opts.fullscreen || (() => stage.parentElement.requestFullscreen?.().catch(() => {})));
+    const exit=opts.close ? button("退出", () => requestExit()) : null;
     controls.replaceChildren(
       button("‹ 上一步", previous),
       status,
@@ -611,24 +764,53 @@ window.Classpage = (() => {
       button("备注", () => {
         notes.hidden = !notes.hidden;
       }),
-      button("全屏", opts.fullscreen || (() => stage.parentElement.requestFullscreen?.().catch(() => {}))),
+      fullscreen,
     );
-    if (opts.close) controls.append(button("退出", () => requestExit()));
+    if (exit) controls.append(exit);
     const toggle = button("", () =>
       setControlsCollapsed(!controls.classList.contains("controls-collapsed")),
     );
     toggle.type = "button";
     toggle.className = "controls-toggle";
     function setControlsCollapsed(collapsed) {
-      if (collapsed) ink.closeSettings();
+      if (collapsed) (boards.active ? boards.ink : ink).closeSettings();
       controls.classList.toggle("controls-collapsed", collapsed);
       const label = collapsed ? "展开放映控制" : "收起放映控制";
       toggle.setAttribute("aria-expanded", String(!collapsed));
       toggle.setAttribute("aria-label", label);
       toggle.title = label;
     }
-    setControlsCollapsed(true);
     controls.append(toggle);
+    const slideTools=[...controls.children];
+    let slideCollapsed=true;
+    // An already open pre-update desktop host can still serve its old list of scripts.
+    const boards=typeof createPresentationBoards==="function"
+      ? createPresentationBoards(deck,stage,changeBoardMode,()=>deciding)
+      : {active:false,dirty:false,edits:()=>[],resize(){},dispose(){}};
+    setControlsCollapsed(true);
+    function changeBoardMode(enter) {
+      if (deciding || boards.active===enter) return;
+      menu.close();
+      if (enter) {
+        ink.end();
+        ink.closeSettings();
+        lens.close();
+        finishTransition();
+        slideCollapsed=controls.classList.contains("controls-collapsed");
+        if(advanceAt){
+          remaining=Math.max(0,advanceAt-performance.now());
+          clearTimeout(advanceTimer);
+          advanceAt=0;
+        }
+        controls.replaceChildren(boards.status,boards.ink.tools,screenshot,fullscreen,...(exit?[exit]:[]),toggle);
+      } else {
+        controls.replaceChildren(...slideTools);
+        if(remaining!==null){scheduleAdvance(remaining);remaining=null;}
+      }
+      canvas.inert=enter;
+      boards.setActive(enter);
+      setControlsCollapsed(enter?false:slideCollapsed);
+    }
 
     // Treat the momentum events from a continuous scroll as one navigation.
     let lastWheel = -Infinity,
@@ -651,6 +833,7 @@ window.Classpage = (() => {
       else previous();
     }
     function wheel(event) {
+      if (boards.active) return;
       if (menu.visible || deciding || ink.enabled || ink.tools.contains(event.target) ||
           event.target.closest(".slide-lens, .lens-tools")) return;
       const delta = slideWheelDelta(event);
@@ -660,11 +843,11 @@ window.Classpage = (() => {
     }
     function componentMessage(event) {
       const data = event.data;
-      if (deciding || !["studio-wheel","studio-contextmenu","studio-web-exit","studio-arrow"].includes(data?.type)) return;
+      if (deciding || boards.active || !["studio-wheel","studio-contextmenu","studio-web-exit","studio-arrow"].includes(data?.type)) return;
       const frame = [...canvas.querySelectorAll("iframe.component-frame, iframe.web-page-frame")].find(f => f.contentWindow === event.source);
       if (!frame) return;
       if (data.type === "studio-arrow") {
-        if (!menu.visible && document.activeElement === frame) navigateArrow(data.key);
+        if (!menu.visible && document.activeElement === frame) navigateKey(data.key);
         return;
       }
       if (data.type === "studio-web-exit" && frame.classList.contains("web-page-frame")) { requestExit(); return; }
@@ -675,15 +858,27 @@ window.Classpage = (() => {
         navigateByWheel(data.delta);
     }
     const click = (e) => {
-      if (deciding || ink.enabled) return;
-      if (!e.target.closest("audio,video,button,.speaker-notes")) next();
+      if (deciding || ink.enabled || boards.active || e.target.closest(".board-pane,.board-tab")) return;
+      const source=e.target.closest("[data-object]")?.dataset.object;
+      if (source && !e.target.closest("audio,video,button")) {
+        const actions=current().steps.filter(s=>s.pptTrigger===source);
+        if(actions.length) {
+          const blocks=groups(actions.map(s=>({...s,pptTrigger:null}))).filter(g=>g.length);
+          const index=triggerPositions.get(source)||0, group=blocks[index], key=source+":"+index;
+          triggerPositions.set(source,(index+1)%blocks.length);
+          triggered.delete(key);triggered.set(key,group);
+          cancel.triggerGroup(group,false);return;
+        }
+      }
+      if (!e.target.closest("audio,video,button,.speaker-notes") &&
+          (current().pptAdvanceClick!==false || step<groups(current().steps).length-1)) next();
     };
     stage.addEventListener("click", click);
     stage.addEventListener("contextmenu", contextMenu);
     controls.addEventListener("contextmenu", contextMenu);
     controls.addEventListener("pointerdown", menu.close);
     const beforeUnload = e => {
-      if (ink.dirty) { e.preventDefault(); e.returnValue = ""; }
+      if (ink.dirty || boards.dirty) { e.preventDefault(); e.returnValue = ""; }
     };
     if (!window.chrome?.webview) window.addEventListener("beforeunload",beforeUnload);
     stage.addEventListener("wheel", wheel, { passive: false });
@@ -695,15 +890,28 @@ window.Classpage = (() => {
       const scale = fit(canvas, stage, deck);
       if (before !== canvas.style.transform) finishTransition();
       ink.resize(scale);
+      boards.resize();
       lens.resize();
       menu.close();
     });
     ro.observe(stage);
+    // The toolbar grows by whole rows when the window narrows or lens controls open.
+    const barObserver = new ResizeObserver(() => {
+      const reserved = controls.offsetHeight + 18;
+      notes.style.bottom = reserved + "px";
+      controls.style.setProperty("--bar-space", reserved + "px");
+    });
+    barObserver.observe(controls);
     draw(true);
     const dispose = () => {
+      clearTimeout(advanceTimer);
       ink.end();
+      boards.dispose();
+      stage.classList.remove("board-active");
       cancel();
       ro.disconnect();
+      barObserver.disconnect();
+      controls.style.removeProperty("--bar-space");
       transitionAnimation?.cancel();
       underlay?.remove();
       document.removeEventListener("keydown", key);
@@ -730,6 +938,7 @@ window.Classpage = (() => {
     function start() {
       dispose = play(pack.deck, id=>pack.assets[id],stage,controls,{
         inkQuestion:"保存笔迹并下载一份带批注的 HTML 幻灯片吗？",
+        boardQuestion:"将幻灯片、黑板和笔迹合并下载为一份 HTMLPPT 文件吗？",
         saveInk(edits) {
           const updated = {...pack, deck:structuredClone(pack.deck)};
           for (const edit of edits) {
@@ -748,7 +957,8 @@ window.Classpage = (() => {
           doc.querySelector("#classpage-data").textContent = payload;
           const url = URL.createObjectURL(new Blob(["<!doctype html>",doc.outerHTML],{type:"text/html;charset=utf-8"}));
           const a = document.createElement("a");
-          a.href = url; a.download = (document.title || "幻灯片") + "-批注.html"; a.click();
+          const boardsChanged=edits.some(e=>e.path[0]==="boards");
+          a.href = url; a.download = (document.title || "幻灯片") + (boardsChanged?".htmlppt":"-批注.html"); a.click();
           setTimeout(()=>URL.revokeObjectURL(url),60000);
           pack.deck = updated.deck;
         },

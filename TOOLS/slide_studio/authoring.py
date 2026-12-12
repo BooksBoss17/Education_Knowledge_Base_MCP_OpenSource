@@ -3,6 +3,12 @@
 from deck import check, element, slide
 from equations import OMML_RULE, office_math
 
+ADAPTIVE_GUIDE = (
+    "根据本次要求判断最小修改范围。优先定位 context.slide 和 context.selection 指定的图层。"
+    "局部请求只改相关图层或当前页，明确涉及其他页面或整份文稿时才跨页修改。"
+    "范围不明确时先询问用户。"
+)
+
 SCOPE_GUIDES = {
     "deck": (
         "先根据受众、用途、时长与资料规划整稿：分几部分、各占几页、每页让观众理解或完成什么。"
@@ -48,8 +54,8 @@ def scope_of(context):
     return scope
 
 
-def instructions(scope):
-    parts = [SCOPE_GUIDES[scope]]
+def instructions(scope, *, adaptive=False):
+    parts = [ADAPTIVE_GUIDE if adaptive else SCOPE_GUIDES[scope]]
     if scope != "page":
         parts.append(MODELING)
     parts.extend([ANIMATION_GUIDANCE, OMML_RULE])
@@ -62,8 +68,8 @@ def canvas(deck):
     return {"width": deck["width"], "height": deck["height"]}
 
 
-def brief(deck, scope="deck"):
-    return {"scope": scope, "canvas": canvas(deck), "instructions": instructions(scope),
+def brief(deck, scope="deck", *, adaptive=False):
+    return {"scope": scope, "canvas": canvas(deck), "instructions": instructions(scope, adaptive=adaptive),
             "slideExample": slide("页面标题"),
             "formulaExample": element("formula", name="分式", text="a/b", omml=office_math("a/b")),
             "componentExample": element("component", name="场景", x=0, y=0, w=deck["width"],

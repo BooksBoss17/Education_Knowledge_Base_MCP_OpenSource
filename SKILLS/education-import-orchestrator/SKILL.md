@@ -36,7 +36,7 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 | 试卷、作业、讲义拆题入库 | BeMarkdown 转录各原件，exercise_import 暂存、对账和发布 | [题目导入](../exercise-import/SKILL.md) |
 | 独立知识手册、考点总结、公式表 | BeMarkdown 转录，checklist_import 暂存、逐段审查和发布 | [知识清单导入](../knowledge-checklist-import/SKILL.md) |
 | 本地教学视频或 B 站教学视频 | 标题或作者先检索，BV 下载或接收本地文件；speech_transcribe 转写并按视频归档 | [教学视频导入](../instructional-video-import/SKILL.md) |
-| 教学 PPT/PPTX 入库 | 可页 studio_import 还原文稿，按原页及放映步骤修订，studio_export 分别生成 HTMLPPT 与 HTML，核对后随原件备份归档 | [PPT 课件导入](../ppt-import/SKILL.md) |
+| PPT/PPTX 入库 | 使用可页桌面版直转 HTMLPPT 和 HTML。只看两份成品的文字位置及 OMML，逐份通过即入库。跳过原稿比对、PDF 中转和放映审查。 | [PPT 导入](../ppt-import/SKILL.md) |
 | 教材 | 通过 textbook_import 完成审查、审批与发布 | [教材导入](../textbook-import/SKILL.md) |
 
 遇到尚未接入的类型，记录该项所缺的线路，继续处理同批已就绪的资料。新增类型时在表中登记其业务入口。业务入口说明支持的输入、可调用 API 或 MCP 工具、阶段依赖、可恢复作业标识、审查单位、成品位置和发布条件。

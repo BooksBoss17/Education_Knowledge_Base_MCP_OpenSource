@@ -1,11 +1,14 @@
 """Resolve embedded, browser-playable media using presentation order and OOXML relationships."""
 
 import posixpath
-from pathlib import PurePosixPath
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from equations import NS as MATH, input_for_omml
 from pptx_motion import attach_motion
+from ppt_timing import restore
 
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MIME = {
@@ -38,8 +41,50 @@ def relations(archive, part):
     return out
 
 
-def attach(store, deck, source):
+def groups_for_export(source):
+    """Expand only groups whose members need their own visual and timing identity."""
+    plan={}
+    with ZipFile(source) as archive:
+        doc="ppt/presentation.xml"
+        refs=relations(archive,doc)
+        for n,ref in enumerate(ET.fromstring(archive.read(doc)).findall("./{*}sldIdLst/{*}sldId"),1):
+            xml=ET.fromstring(archive.read(refs[ref.get("{"+REL+"}id")]))
+            targets={t.get("spid") for t in xml.findall(".//{*}timing//{*}spTgt")}
+            groups=[]
+            for group in xml.findall("./{*}cSld/{*}spTree/{*}grpSp"):
+                meta=group.find("./{*}nvGrpSpPr/{*}cNvPr")
+                if meta is None: continue
+                members={m.get("id") for m in group.findall(".//{*}cNvPr")}-{meta.get("id")}
+                if members & targets or any(t.tag.rsplit("}",1)[-1] in {"oMath","oleObj","videoFile","audioFile"} for t in group.iter()):
+                    groups.append(meta.get("id"))
+            units={}
+            for node in xml.findall(".//{*}timing//{*}cTn"):
+                iterate=node.find("{*}iterate")
+                unit={"lt":"char","wd":"word"}.get(iterate.get("type")) if iterate is not None else None
+                if unit:
+                    for target in node.findall("./{*}childTnLst//{*}spTgt"):
+                        selected=units.setdefault(target.get("spid"),[])
+                        if unit not in selected:selected.append(unit)
+            # WPS TextRange alone cannot tell plain runs from embedded math,
+            # dynamic fields, text art or automatically generated bullets.
+            text_shapes=[]
+            for shape in xml.findall("./{*}cSld/{*}spTree/{*}sp"):
+                meta=shape.find("./{*}nvSpPr/{*}cNvPr")
+                body=shape.find("./{*}txBody")
+                if meta is None or body is None:
+                    continue
+                if any(t.tag.rsplit("}",1)[-1] in {
+                        "fld","oMath","oMathPara","buChar","buAutoNum","buBlip","prstTxWarp","sp3d","scene3d"
+                        } for t in body.iter()):
+                    continue
+                text_shapes.append(meta.get("id"))
+            plan[str(n)]={"groups":groups,"units":units,"textShapes":text_shapes}
+    return plan
+
+
+def attach(store, deck, source, *, progress=None):
     warnings = set()
+    converted={}
     with ZipFile(source) as z:
         doc = "ppt/presentation.xml"
         links = relations(z, doc)
@@ -47,11 +92,13 @@ def attach(store, deck, source):
         for i, page_ref in enumerate(root.findall("./{*}sldIdLst/{*}sldId")):
             if i >= len(deck["order"]):
                 break
+            if progress:
+                total=len(deck["order"])
+                progress(94+4*i//total,f"处理公式和媒体 · 第 {i+1} / {total} 页")
             part = links[page_ref.get("{" + REL + "}id")]
             local = relations(z, part)
             slide = deck["slides"][deck["order"][i]]
             slide_xml = ET.fromstring(z.read(part))
-            attach_motion(slide_xml, slide, i + 1)
             shapes = slide_xml.find(".//{*}spTree")
             if shapes is None:
                 continue
@@ -70,6 +117,53 @@ def attach(store, deck, source):
                                   omml=ET.tostring(equations[0], encoding="unicode"))
                     if "original" in target:
                         target["original"].update(type="formula", text=target["text"])
+                elif equations and target:
+                    # Keep rich paragraphs in document order. Never infer math from a picture.
+                    drawing="{http://schemas.openxmlformats.org/drawingml/2006/main}"
+                    math=f"{{{MATH}}}"
+                    composite=ET.Element(math+"oMath")
+                    def literal(value):
+                        run=ET.SubElement(composite,math+"r")
+                        ET.SubElement(ET.SubElement(run,math+"rPr"),math+"nor")
+                        ET.SubElement(run,math+"t").text=value
+                    def visit(node):
+                        if node.tag==math+"oMath":
+                            composite.extend(list(node))
+                        elif node.tag==drawing+"t":
+                            literal(node.text or "")
+                        elif node.tag==drawing+"br":
+                            literal("\n")
+                        else:
+                            for child in node: visit(child)
+                    paragraphs=shape.findall(".//"+drawing+"p")
+                    for idx,paragraph in enumerate(paragraphs):
+                        if idx: literal("\n")
+                        visit(paragraph)
+                    if list(composite):
+                        target.update(type="formula",text=input_for_omml(composite),omml=ET.tostring(composite,encoding="unicode"))
+                        if "original" in target:
+                            target["original"].update(type="formula",text=target["text"])
+                ole=next((obj for obj in shape.findall(".//{*}oleObj") if any(
+                    word in obj.get("progId","").lower() for word in ("equation","mathtype"))),None)
+                if ole is not None and not equations:
+                    file=local.get(ole.get("{"+REL+"}id"))
+                    if target and file and file not in converted:
+                        converted[file]=None
+                        try:
+                            if z.getinfo(file).file_size<=8*1024*1024:
+                                result=subprocess.run([sys.executable,"-B","-X","utf8",str(Path(__file__).with_name("legacy_math.py"))],
+                                    input=z.read(file),capture_output=True,timeout=15,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                                if result.returncode==0:
+                                    converted[file]=ET.fromstring(result.stdout)
+                        except (KeyError,OSError,ET.ParseError,subprocess.TimeoutExpired):
+                            pass
+                    math=converted.get(file)
+                    if target and math is not None:
+                        target.update(type="formula",text=input_for_omml(math),omml=ET.tostring(math,encoding="unicode"))
+                    else:
+                        warnings.add(f"第 {i+1} 页旧式公式 {meta.get('name','')} 未能解析为 OMML，请核对原外观。")
+                if target and target.get("omml") and "original" in target:
+                    target["original"].update({k:target[k] for k in ("type","text","omml")})
                 media = [
                     e
                     for e in shape.iter()
@@ -85,7 +179,7 @@ def attach(store, deck, source):
                     (p for p in paths if p and PurePosixPath(p).suffix.lower() in MIME),
                     None,
                 )
-                if not file or not target or z.getinfo(file).file_size > 256 * 1024**2:
+                if not file or file not in z.NameToInfo or not target or z.getinfo(file).file_size > 256 * 1024**2:
                     warnings.add(f"第 {i + 1} 页的媒体以封面保留，未嵌入播放文件。")
                     continue
                 mime = MIME[PurePosixPath(file).suffix.lower()]
@@ -93,4 +187,13 @@ def attach(store, deck, source):
                 target["asset"] = store.asset(mime, z.read(file))
                 target["type"] = mime.split("/")[0]
                 target.pop("original", None)
+            warnings.update(restore(slide_xml,slide,i+1))
+            attach_motion(slide_xml,slide,i+1)
     return warnings
+
+
+if __name__ == "__main__":
+    # The embedded Python distribution does not automatically add the script
+    # directory to sys.path, but includes the installed app folder.
+    import json
+    Path(sys.argv[2]).write_text(json.dumps(groups_for_export(Path(sys.argv[1]))),encoding="utf8")

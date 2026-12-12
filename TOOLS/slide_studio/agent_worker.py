@@ -4,6 +4,7 @@ import json
 import os
 import time
 from urllib.request import Request, urlopen
+import model_profiles
 
 from authoring import ScopeError, brief, canvas, check_reply_scope, instructions, scope_of
 from deck import Conflict, check, uid
@@ -22,7 +23,26 @@ SYSTEM = (
 )
 
 
-def process_one(store, key, feedback, endpoint, model, api_key):
+def visual_parts(store, page, context):
+    ids = list(context.get("imageAttachments", []))
+    if not context.get("region") or context.get("selection"):
+        objects = context.get("selection") or page["order"]
+        ids.extend(page["elements"][k].get("asset") for k in objects if page["elements"][k]["type"]=="image")
+        if not context.get("selection") and page.get("reference"):
+            ids.append(page["reference"])
+    parts = []
+    total = 0
+    with store.db() as db:
+        for aid in dict.fromkeys(filter(None,ids)):
+            row = db.execute("SELECT mime,length(content) AS size FROM assets WHERE id=?",(aid,)).fetchone()
+            check(row and row["mime"] in {"image/png","image/jpeg","image/webp","image/gif"}, "找不到可发送的图片素材")
+            total += row["size"]
+            check(total <= 32*1024*1024, "本次图片超过 32 MB，请减少图片或选择单个对象")
+            data = db.execute("SELECT content FROM assets WHERE id=?",(aid,)).fetchone()[0]
+            parts.append(model_profiles.image_part(row["mime"],data))
+    return parts
+
+def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, identity=None):
     ctx = feedback["context"]
     base = ctx.get("base")
     if base is None:
@@ -32,21 +52,35 @@ def process_one(store, key, feedback, endpoint, model, api_key):
     page = deck["slides"].get(ctx["slide"])
     check(page is not None, "反馈页面已删除")
     scope = scope_of(ctx)
-    content = {"context": ctx, "canvas": canvas(deck), "instruction": feedback["message"]}
-    system = SYSTEM + "\n" + instructions(scope)
-    if scope == "deck":
+    public_context = {k:v for k,v in ctx.items() if k not in {"imageAttachments","apiProfile"}}
+    content = {"context": public_context, "canvas": canvas(deck), "instruction": feedback["message"]}
+    adaptive = ctx.get("adaptive", False)
+    system = SYSTEM + "\n" + instructions(scope, adaptive=adaptive)
+    if ctx.get("selection"):
+        system += "\ncontext.selection 是 context.slide 上选中的图层 ID。优先用这些 ID 定位修改目标。"
+    if adaptive:
+        content["page"] = page
+        content["pages"] = [{"id": pid, "title": deck["slides"][pid]["title"]} for pid in deck["order"]]
+    elif scope == "deck":
         content["deck"] = deck
-        system += "\nFor a new page add ['slides', newId] and update ['order'] in the same response."
     elif not (ctx.get("region") is not None and not ctx.get("selection")):
         content["page"] = page
+    if scope == "deck":
+        system += "\nFor a new page add ['slides', newId] and update ['order'] in the same response."
     if scope in {"deck", "scene"}:
-        guide = brief(deck, scope)
+        guide = brief(deck, scope, adaptive=adaptive)
         content["examples"] = {k: guide[k] for k in ("slideExample", "componentExample", "stepExample", "formulaExample")}
     system += "\nThis API call has no browser tools. Only report verification you actually performed."
+    initial_system = system
+    if adaptive:
+        initial_system += (
+            '\n本轮只提供当前页和页面目录。若用户的要求需要查看或修改其他页面、增删页面或调整页序，'
+            '只返回 {"needsDeck":true} 获取整份文稿。其余请求直接返回当前页编辑结果。'
+        )
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": system},
+            {"role": "system", "content": initial_system},
             {
                 "role": "user",
                 "content": json.dumps(content, ensure_ascii=False),
@@ -56,19 +90,52 @@ def process_one(store, key, feedback, endpoint, model, api_key):
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = "Bearer " + api_key
+    if config is not None:
+        images = visual_parts(store,page,ctx)
+        if images:
+            user = payload["messages"][1]
+            user["content"] = [{"type":"text","text":user["content"]}, *images]
     def submit(edits, reply):
+        if identity and not model_profiles.is_verified(store,identity):
+            raise ValueError("配置已变更，原模型结果未写入")
         return store.transact(key, dict(op="edit" if edits else "clarify", actor="agent", request=uid(),
                               base=base, edits=edits, feedbackId=feedback["id"], reply=reply), authored=True)
 
-    for attempt in range(2):
+    def request_answer():
+        timeout = 360 if scope != "page" else 120
+        if config is not None:
+            if identity and not model_profiles.is_verified(store,identity):
+                raise ValueError("模型配置已变更")
+            return model_profiles.chat(config,payload["messages"],timeout)
         req = Request(endpoint.rstrip("/") + "/chat/completions", data=json.dumps(payload).encode(), headers=headers)
-        with urlopen(req, timeout=360 if scope != "page" else 120) as response:
-            answer = json.load(response)["choices"][0]["message"]["content"].strip()
+        with urlopen(req, timeout=timeout) as response:
+            return json.load(response)["choices"][0]["message"]["content"].strip()
+
+    # Expand at most once, using the same frozen revision and image attachments.
+    page_only = adaptive
+    repairs = 0
+    while True:
+        answer = request_answer()
         try:
             body = answer.split("\n", 1)[-1].rsplit("```", 1)[0] if answer.startswith("```") else answer
             data = json.loads(body)
+            check(isinstance(data, dict), "模型应返回 JSON 对象")
+            if page_only and data.get("needsDeck") is True:
+                page_only = False
+                del content["page"], content["pages"]
+                content["deck"] = deck
+                expanded = json.dumps(content, ensure_ascii=False)
+                payload["messages"][0]["content"] = system
+                user = payload["messages"][1]
+                if isinstance(user["content"], list):
+                    user["content"][0]["text"] = expanded
+                else:
+                    user["content"] = expanded
+                del payload["messages"][2:]
+                continue
             edits = data["edits"]
-            check_reply_scope(ctx, edits, allow_page_replacement=True)
+            boundary = {**ctx, "scope": "page"} if page_only else ctx
+            check_reply_scope(boundary, edits, allow_page_replacement=True)
             check(isinstance(data.get("reply"), str) and data["reply"].strip(), "缺少中文处理说明")
             return submit(edits, data["reply"])
         except (Conflict, ScopeError):
@@ -76,23 +143,29 @@ def process_one(store, key, feedback, endpoint, model, api_key):
         except (KeyError, TypeError, ValueError) as error:
             if scope == "page" and not isinstance(error, FormulaFormatError):
                 raise
-            if attempt:
+            if repairs:
                 return submit([], "两次生成结果均未通过文稿校验，请调整要求后再发送。最后一次校验：" + str(error)[:200])
+            repairs += 1
             payload["messages"].extend([
                 {"role":"assistant","content":answer},
                 {"role":"user","content":"上一份修改整体未写入。请保留内容与创作范围，只修正结构并返回完整 JSON。校验结果：" + str(error)[:200]},
             ])
 
 
-def watch(store, config=None, stop=None, deck_id=None):
-    endpoint, model, key = config or (
-        os.environ.get("CLASSPAGE_BASE_URL"),
-        os.environ.get("CLASSPAGE_MODEL"),
-        os.environ.get("CLASSPAGE_API_KEY"),
-    )
-    check(endpoint and model, "请设置 CLASSPAGE_BASE_URL 与 CLASSPAGE_MODEL")
+def watch(store, config=None, stop=None, deck_id=None, identity=None):
+    if config is None:
+        config = dict(endpoint=os.environ.get("CLASSPAGE_BASE_URL"),model=os.environ.get("CLASSPAGE_MODEL"),
+                      key=os.environ.get("CLASSPAGE_API_KEY",""))
+    if not isinstance(config,dict):
+        config=dict(zip(("endpoint","model","key"),config))
+    check(config["endpoint"] and config["model"], "请设置 CLASSPAGE_BASE_URL 与 CLASSPAGE_MODEL")
+    config["endpoint"]=model_profiles.endpoint_url(config["endpoint"])
+    if not identity:
+        model_profiles.vision_test(config)
     failures = {}
     while not (stop and stop.is_set()):
+        if identity and not model_profiles.is_verified(store,identity):
+            return
         for deck in store.library():
             if deck_id and deck["id"] != deck_id:
                 continue
@@ -100,16 +173,19 @@ def watch(store, config=None, stop=None, deck_id=None):
                 return
             state = store.state(deck["id"])
             for f in state["feedback"]:
+                receiver=f["context"].get("apiProfile")
+                if receiver and (not identity or identity["id"]!=receiver):
+                    continue
                 if (
                     f["state"] != "pending"
                     or failures.get(f["id"], 0) > time.monotonic()
                 ):
                     continue
                 try:
-                    process_one(store, deck["id"], f, endpoint, model, key)
+                    process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=config,identity=identity)
                     failures.pop(f["id"], None)
                 except (ScopeError, Conflict) as error:
-                    note = ("模型尝试修改当前页以外的内容。若需要跨页，请选择整稿创作后重新发送。"
+                    note = ("模型尝试修改当前页以外的内容。若需要跨页，请选择「全部幻灯片」后重新发送。"
                             if isinstance(error, ScopeError) else "内容在模型处理期间已变更，请核对当前内容后重新发送。")
                     try:
                         store.transact(deck["id"], dict(op="clarify", base=state["revision"], request=uid(),

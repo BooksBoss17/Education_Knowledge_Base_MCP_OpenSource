@@ -1,0 +1,32 @@
+"""Offline fallbacks for text that no longer has its original WPS appearance."""
+import base64
+from pathlib import Path
+
+FONTS = {"Noto Sans SC": "NotoSansSC", "Noto Serif SC": "NotoSerifSC"}
+ROOT = Path(__file__).resolve().parent / "ui/fonts"
+
+
+def font_css(deck=None):
+    families = set(FONTS)
+    if deck is not None:
+        families = set()
+        for slide in deck["slides"].values():
+            for obj in slide["elements"].values():
+                if not obj.get("text") or obj.get("type") not in {"text","rect","ellipse","arrow","table","chart"}:
+                    continue
+                if obj.get("asset") and obj.get("original") and all(obj.get(k)==v for k,v in obj["original"].items()):
+                    continue
+                font = obj.get("font", "")
+                if font in {"","system-ui","sans-serif","serif","monospace"}:
+                    continue
+                families.add("Noto Serif SC" if any(x in font.lower() for x in ("宋","仿宋","serif","simsun","fangsong","times","cambria","楷","kaiti")) else "Noto Sans SC")
+    rules = []
+    for family in sorted(families):
+        name = FONTS[family]
+        src = "/fonts/"+name+".ttf"
+        if deck is not None:
+            src = "data:font/ttf;base64," + base64.b64encode((ROOT/(name+".ttf")).read_bytes()).decode("ascii")
+            rules.append("/* "+(ROOT/(name+"-OFL.txt")).read_text("utf8").replace("*/","* /")+" */")
+        rules.append(f"@font-face{{font-family:'{family}';font-style:normal;font-weight:100 900;font-display:swap;src:url('{src}') format('truetype')}}")
+    return "\n".join(rules)
+

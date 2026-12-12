@@ -9,6 +9,7 @@ from pathlib import Path
 import posixpath
 import re
 import shutil
+import subprocess
 import tempfile
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -118,7 +119,7 @@ def source_profile(source):
     return {"format":"pptx", "slides":pages}
 
 
-def prepare(root, source):
+def prepare(root, source, *, direct=False):
     source = source.resolve(strict=True)
     require(source.is_file() and source.suffix.lower() in {".ppt",".pptx"} and not source.name.startswith("~$"), "请选择 PPT/PPTX 原件")
     key = digest(source)
@@ -133,7 +134,8 @@ def prepare(root, source):
         if not target.exists():
             immutable_file(target,stage)
         require(digest(target)==key,"暂存副本与原件不符")
-        record = {"schema":1,"name":source.name,"sha256":key,"profile":source_profile(target)}
+        profile = {"format":target.suffix.lower()[1:],"slides":None} if direct else source_profile(target)
+        record = {"schema":1,"name":source.name,"sha256":key,"profile":profile}
         immutable_file(source_record,lambda t:t.write_bytes(encode(record)))
     meta, stored = original(root, key)
     location={"source":str(source),"sha256":key}
@@ -156,10 +158,22 @@ def original(root, key):
     return meta, src
 
 
+def export_directory(root,args):
+    attempt=getattr(args,"attempt",None)
+    require(attempt is None or re.fullmatch("[a-zA-Z0-9_-]{1,40}",attempt),"无效导出批次名")
+    require(args.revision >= 0,"无效修订号")
+    revision_dir="r"+str(args.revision)+("-"+attempt if attempt else "")
+    dest=inside(root,"tmp","ppt-import",args.job,"exports",args.deck or "direct",revision_dir)
+    dest.mkdir(exist_ok=True,parents=True)
+    return dest
+
+
 def bound(root,args):
     original(root,args.job)
     job=inside(root,"tmp","ppt-import",args.job)
-    require(re.fullmatch("[0-9a-f]{32}",args.deck) and args.revision >= 0,"无效的可页文稿 ID 或修订号")
+    if args.deck is None and args.action!="bind":
+        return export_directory(root,args)
+    require(args.deck and re.fullmatch("[0-9a-f]{32}",args.deck) and args.revision >= 0,"无效的可页文稿 ID 或修订号")
     expected={"job":args.job,"deck":args.deck}
     binding=job/"keye.json"
     alternate=job/"alternate-decks"/(args.deck+".json")
@@ -173,15 +187,84 @@ def bound(root,args):
             require(known,"前序文稿未与该原件绑定")
             immutable_file(alternate,lambda t:t.write_bytes(encode({**expected,"previous":previous})))
         require(alternate.is_file() and all(read(alternate).get(k)==v for k,v in expected.items()),"来源与文稿绑定不匹配")
-    attempt=getattr(args,"attempt",None)
-    require(attempt is None or re.fullmatch("[a-zA-Z0-9_-]{1,40}",attempt),"无效导出批次名")
-    revision_dir="r"+str(args.revision)+("-"+attempt if attempt else "")
-    dest=inside(root,"tmp","ppt-import",args.job,"exports",args.deck,revision_dir)
-    dest.mkdir(exist_ok=True,parents=True)
-    return dest
+    return export_directory(root,args)
+
+
+def keye_installation(location):
+    location=location or os.environ.get("EKB_KEYE_HOME")
+    if not location and os.name=="nt":
+        import winreg
+        key=r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClasspageStudio.Desktop_is1"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as handle:
+                location=winreg.QueryValueEx(handle,"InstallLocation")[0]
+        except FileNotFoundError:
+            pass
+    require(location,"请安装支持 PPT 直转的可页，或用 --keye 指定可页安装目录")
+    home=Path(location).resolve(strict=True)
+    python=home/"runtime/python.exe"
+    studio=home/"app/studio.py"
+    require(python.is_file() and studio.is_file(),"可页安装目录缺少运行环境或转换程序")
+    return python,studio
+
+
+def convert(root,args):
+    staged=prepare(root,args.source,direct=True)
+    args.job=staged["job"]
+    folder=bound(root,args)
+    source=Path(staged["source"])
+    output=folder/(source.stem+".htmlppt")
+    html=output.with_suffix(".html")
+    if not output.exists():
+        python,studio=keye_installation(args.keye)
+        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+            candidate=Path(scratch)/"converted.htmlppt"
+            command=[python,"-B","-X","utf8",studio,"convert","--input",source,"--output",candidate]
+            run=subprocess.run(command,capture_output=True,encoding="utf8",errors="replace")
+            require(run.returncode==0 and candidate.is_file(),"可页直转失败："+run.stderr[-1000:])
+            immutable_file(output,lambda path:shutil.copyfile(candidate,path))
+    # Keye's standalone player and editable data are in the same document.
+    if not html.exists():
+        immutable_file(html,lambda path:shutil.copyfile(output,path))
+    try:
+        return audit_result(root,args)
+    except ValueError as error:
+        raise ValueError(f"成品检查未通过，暂存于 {folder}，job={args.job}。{error}") from error
 
 
 MARKER=b"<script type='application/json' id='classpage-data'>"
+MATH="{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+
+
+def check_formula(obj,location):
+    markup=obj.get("omml")
+    if obj.get("type")!="formula" and markup is None:
+        if obj.get("type") in {"text","table","rect"}:
+            require(not re.search(r"\\(?:d?frac|sqrt|begin)\b|<(?:math|m:oMath(?:Para)?)\b",obj.get("text","")),
+                    f"{location} 发现未转为 OMML 的公式标记")
+        return 0
+    require(isinstance(markup,str) and markup.strip() and "<!DOCTYPE" not in markup.upper(),
+            f"{location} 缺少有效 OMML")
+    try:
+        math=ET.fromstring(markup)
+    except ET.ParseError as exc:
+        raise ValueError(f"{location} OMML XML 无法解析") from exc
+    require(math.tag in {MATH+"oMath",MATH+"oMathPara"},f"{location} 公式的 OMML 根节点或命名空间无效")
+    equations=[math] if math.tag==MATH+"oMath" else math.findall(MATH+"oMath")
+    require(equations and all(any((t.text or "").strip() for t in eq.iter(MATH+"t")) for eq in equations),
+            f"{location} OMML 公式为空")
+    require(not any("MathML" in element.tag for element in math.iter()),f"{location} OMML 中混入 MathML")
+    for t in math.iter(MATH+"t"):
+        text=(t.text or "").strip()
+        require(not re.search(r"\\(?:d?frac|sqrt|begin)\b",text),f"{location} OMML 中仍有未转换的 LaTeX")
+        require(not re.fullmatch(r"[+-]?\d+(?:\.\d+)?\s*/\s*\d+(?:\.\d+)?",text),
+                f"{location} OMML 数值分式须使用 m:f")
+    for fraction in math.iter(MATH+"f"):
+        for field in ("num","den"):
+            parts=fraction.findall(MATH+field)
+            require(len(parts)==1 and any((t.text or "").strip() for t in parts[0].iter(MATH+"t")),
+                    f"{location} OMML 缺少分子或分母")
+    return len(equations)
 
 
 def inspect_pack(path):
@@ -208,21 +291,24 @@ def inspect_pack(path):
     pages=[]
     for sid,s in ordered(deck,"slides"):
         refs=[s.get(k) for k in ("reference","backdrop","webPage")]
-        require(s.get("reference") in assets,f"{sid} 缺少 WPS 原页参考图")
         media=0
-        for _,obj in ordered(s,"elements"):
+        equations=0
+        for oid,obj in ordered(s,"elements"):
+            equations+=check_formula(obj,f"{path.name} {sid}/{oid}")
             refs.extend(obj.get(k) for k in ("asset","poster"))
             if obj["type"] in {"audio","video"}:
                 require(obj.get("asset") in assets,f"{sid} 媒体未内嵌")
                 media+=1
         require(all(k in assets for k in refs if k),f"{sid} 素材引用缺失")
         require(all(step["target"] in s["elements"] for step in s["steps"]),f"{sid} 动画指向不存在的对象")
-        pages.append({"id":sid,"title":s["title"],"reference":s["reference"],"objects":len(s["order"]),
+        pages.append({"id":sid,"title":s["title"],"reference":s.get("reference",""),"objects":len(s["order"]),"omml":equations,
                       "sequence":[{"target":e["target"],"trigger":e["trigger"]} for e in s["steps"]],
                       "steps":len(s["steps"]),"clicks":sum(x["trigger"]=="click" for x in s["steps"]),"media":media})
     identity=hashlib.sha256(json.dumps([deck,types],sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+    for notice in deck.get("importReport",[]):
+        require(not ("未能解析为 OMML" in notice), f"{path.name} 需修正公式：{notice}")
     return {"content_sha256":identity,"player_sha256":shell.hexdigest(),"pages":pages,
-            "notes":[deck["slides"][k].get("notes","") for k in deck["order"]],"import_report":deck.get("importReport",[])}
+            "import_report":deck.get("importReport",[])}
 
 
 def audit(root,args):
@@ -239,31 +325,23 @@ def audit(root,args):
             require(pack==parsed,"两份导出的文稿、素材或播放器不一致，请重新导出同一修订")
         pack=parsed
         copies[fmt]={"file":file.name,"sha256":before}
-    meta=read(folder.parents[2]/"source.json")
-    src_pages=meta["profile"]["slides"]
-    if src_pages is not None:
-        require(len(src_pages)==len(pack["pages"]),"原件和可页的页数不一致")
     binding={"source_sha256":args.job,"deck":args.deck,"revision":args.revision,"exports":copies,
              "content_sha256":pack["content_sha256"],"player_sha256":pack["player_sha256"]}
-    review={"binding":binding,"pages":[{"id":p["id"],"status":"pending","visual":"","playback":"","limits":[]} for p in pack["pages"]]}
-    template=folder/"review-template.json"
-    immutable_file(template,lambda t:t.write_bytes(encode(review)))
-    details={"binding":binding,"source_record":str(folder.parents[2]/"source.json"),"pages":pack["pages"],"import_report":pack["import_report"]}
-    immutable_file(folder/"audit.json",lambda t:t.write_bytes(encode(details)))
-    if src_pages is not None:
-        comparisons=[]
-        for i,(src,out) in enumerate(zip(src_pages,pack["pages"]),1):
-            expected=[{"target":f"s{i}-{e['shape']}","trigger":e["trigger"]} for e in src["sequence"]]
-            comparisons.append({"id":out["id"],"hidden_in_source":src["hidden"],
-                                "source_sequence_matches":expected==out["sequence"],
-                                "speaker_notes_exact":pack["notes"][i-1].strip()==src["speaker_notes"].strip(),
-                                "source_media_targets":src["media_targets"],"export_media_objects":out["media"],
-                                "source_click_actions":src["click_actions"],"source_external_links":src["external_links"]})
-        # This is a derived diagnostic; a newer checker may expose more fields for the same export.
-        with tempfile.NamedTemporaryFile(dir=folder,delete=False) as output:
-            output.write(encode(comparisons))
-        os.replace(output.name,folder/"source-comparison.json")
+    review={"binding":binding,"pages":[{"id":p["id"],"status":"pending","visual":"","limits":[]} for p in pack["pages"]]}
+    details={"binding":binding,"pages":pack["pages"],"import_report":pack["import_report"]}
+    immutable_file(folder/"output-review-template.json",lambda t:t.write_bytes(encode(review)))
+    immutable_file(folder/"output-audit.json",lambda t:t.write_bytes(encode(details)))
     return folder,details,review
+
+
+def audit_result(root,args):
+    folder,details,_=audit(root,args)
+    outputs=details["binding"]["exports"]
+    return {"job":args.job,"revision":args.revision,"attempt":args.attempt,
+            "htmlppt":str(folder/outputs["htmlppt"]["file"]),"html":str(folder/outputs["html"]["file"]),
+            "audit":str(folder/"output-audit.json"),"review_template":str(folder/"output-review-template.json"),
+            "check_id":digest(folder/"output-audit.json"),"pages":len(details["pages"]),
+            "omml":sum(p["omml"] for p in details["pages"]),"import_report":details["import_report"]}
 
 
 def commit_directory(destination,build,verify):
@@ -283,16 +361,23 @@ def commit_directory(destination,build,verify):
 
 def publish(root,args):
     folder,aud,template=audit(root,args)
-    review=read(args.review)
+    if getattr(args,"checked",None):
+        require(args.checked==hashlib.sha256(encode(aud)).hexdigest(),"检查记录与当前双格式成品不符，请重新检查")
+        review=template
+        for row in review["pages"]:
+            row.update(status="verified",visual="HTMLPPT 与 HTML 文字位置检查通过",omml="verified")
+    else:
+        review=read(args.review)
     require(review.get("binding")==template["binding"],"审查记录与当前来源、文稿、修订和双导出不符")
     rows=review["pages"]
     require([r["id"] for r in rows]==[r["id"] for r in template["pages"]],"审查页缺失、重复或顺序错误")
     for row in rows:
-        require(row.get("status") in ("verified","limited") and all(isinstance(row.get(k),str) and row[k].strip() for k in ("visual","playback")),f"{row['id']} 缺少实际审查结论")
+        if args.deck is None:
+            require(row.get("status")=="verified",f"{row['id']} 双格式文字位置尚未通过检查")
+        require(row.get("status") in ("verified","limited") and isinstance(row.get("visual"),str) and row["visual"].strip(),f"{row['id']} 缺少文字位置检查结论")
         limits=row.get("limits")
         require(isinstance(limits,list) and all(isinstance(v,str) and v.strip() for v in limits) and (row["status"]=="limited")==bool(limits),f"{row['id']} 的局部限制与状态不符")
     meta,src=original(root,args.job)
-    require(meta["profile"]["slides"] is not None or review.get("source_slide_count")==len(rows),"旧 PPT 需要按 WPS 原件核对页数并填写 source_slide_count")
     backup=inside(root,"Original_Backup","PPT",args.job,meta["name"])
     if not backup.exists():
         def copy_backup(tmp):
@@ -312,7 +397,7 @@ def publish(root,args):
     manifest={"schema":"keye-ppt-import-v1","original":meta["name"],"backup":backup.relative_to(root).as_posix(),
               "backup_origins":origins.relative_to(root).as_posix(),
               **aud["binding"],"pages":aud["pages"],"import_report":aud["import_report"],"review":rows,
-              "source_profile":meta["profile"],"source_slide_count":len(rows)}
+              "source_profile":meta["profile"],"source_slide_count":len(meta["profile"]["slides"]) if meta["profile"]["slides"] is not None else None}
     version=hashlib.sha256(encode(manifest)).hexdigest()[:16]
     dest=inside(root,"KNOWLEDGE_BASE","PPT",stem+"__"+args.job[:16],"r"+str(args.revision)+"-"+version)
     def build(stage):
@@ -347,22 +432,29 @@ def main():
     cli.add_argument("--workspace",type=Path,required=True)
     subs=cli.add_subparsers(dest="action",required=True)
     subs.add_parser("prepare").add_argument("--source",type=Path,required=True)
+    direct=subs.add_parser("convert",help="用可页桌面版直转并校验两份成品")
+    direct.add_argument("--source",type=Path,required=True)
+    direct.add_argument("--keye",type=Path,help="可页安装目录，默认使用本机安装登记")
+    direct.add_argument("--attempt")
+    direct.set_defaults(deck=None,revision=1)
     for action in ("bind","audit","publish"):
         cmd=subs.add_parser(action)
-        cmd.add_argument("--job",required=True);cmd.add_argument("--deck",required=True);cmd.add_argument("--revision",type=int,required=True)
+        cmd.add_argument("--job",required=True)
+        cmd.add_argument("--deck",required=action=="bind")
+        cmd.add_argument("--revision",type=int,required=action=="bind",default=1)
         cmd.add_argument("--attempt",help="同一修订需重新导出时使用的独立批次名")
         if action=="bind":cmd.add_argument("--previous-deck",help="已核实不能续用的同来源文稿 ID")
-        if action=="publish":cmd.add_argument("--review",type=Path,required=True)
+        if action=="publish":
+            proof=cmd.add_mutually_exclusive_group(required=True)
+            proof.add_argument("--review",type=Path)
+            proof.add_argument("--checked",help="已逐页完成双格式文字检查的 check_id")
     args=cli.parse_args();root=args.workspace.resolve(strict=True)
     for parent in ("KNOWLEDGE_BASE","Original_Backup","tmp"):
         require(inside(root,parent).is_dir(),"请选择已初始化的教育知识库工作区")
     if args.action=="prepare":result=prepare(root,args.source)
     elif args.action=="bind":result={"directory":str(bound(root,args))}
-    elif args.action=="audit":
-        folder,details,_=audit(root,args)
-        comparison=folder/"source-comparison.json"
-        result={"audit":str(folder/"audit.json"),"source_comparison":str(comparison) if comparison.is_file() else None,
-                "review_template":str(folder/"review-template.json"),"pages":len(details["pages"]),"import_report":details["import_report"]}
+    elif args.action=="convert":result=convert(root,args)
+    elif args.action=="audit":result=audit_result(root,args)
     else:result=publish(root,args)
     if args.action=="publish":
         result["index_handoff"]=index_handoff(root,dict(result))

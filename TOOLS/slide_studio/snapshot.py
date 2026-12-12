@@ -3,9 +3,13 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from ppt_fonts import font_css
 import time
+import json
+from functools import lru_cache
+from threading import Lock
 
-from deck import asset_ids, check
+from deck import asset_ids, blank, check
 from portable import ROOT
 from motion import player_script
 from store import dump
@@ -33,6 +37,39 @@ def snapshot(store, id, slide, step=None, reference=False, revision=None):
                 "SELECT mime,content FROM assets WHERE id=?", (key,)
             ).fetchone()
             assets[key] = f"data:{row[0]};base64," + base64.b64encode(row[1]).decode()
+    width = 1200
+    return render_image(deck,assets,step,width,round(width * deck["height"] / deck["width"]))
+
+
+poster_lock = Lock()
+
+
+def component_poster(store, key, page, target, revision):
+    with store.db() as db:
+        doc = store.version(db,key,revision)
+    obj = doc["slides"][page]["elements"][target]
+    check(obj["type"]=="component","请选择互动组件")
+    actions=obj.get("actions",[])
+    start=next((a for a in actions if a.lower() in {"play","start","播放","启动","开始"}),None)
+    with poster_lock:
+        return render_poster(obj["html"],dump(obj.get("parameters",{})),obj["w"],obj["h"],
+                             doc["slides"][page]["background"],start)
+
+
+@lru_cache(maxsize=8)
+def render_poster(html, parameters, width, height, background, start):
+    deck = blank("组件预览")
+    deck.update(width=width,height=height)
+    page = deck["slides"]["p1"]
+    page.update(background=background,order=["preview"],elements={"preview":dict(type="component",
+        name="组件预览",x=0,y=0,w=width,h=height,rotation=0,html=html,parameters=json.loads(parameters))})
+    scale=min(1.5,1000/max(width,height))
+    if start:
+        page["steps"]=[dict(target="preview",effect="component",action=start,trigger="with",duration=0,delay=0)]
+    return render_image(deck,{},0 if start else None,max(1,round(width*scale)),max(1,round(height*scale)),fixed_viewport=True)
+
+
+def render_image(deck, assets, step, w, h, *, fixed_viewport=False):
     candidates = [
         Path(os.getenv(env, ".")) / suffix
         for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
@@ -53,6 +90,8 @@ def snapshot(store, id, slide, step=None, reference=False, revision=None):
         html.write_text(
             "<!doctype html><meta charset=utf-8><style>"
             + (ROOT / "ui/player.css").read_text("utf8")
+            + font_css(deck)
+            + (f"#h{{width:{w}px;height:{h}px;right:auto;bottom:auto}}" if fixed_viewport else "")
             + "</style><main class=show-stage id=h><div id=c></div></main><script>"
             + player_script()
             + "</script><script>const [d,a,s]="
@@ -60,8 +99,6 @@ def snapshot(store, id, slide, step=None, reference=False, revision=None):
             + ";const p=d.slides[d.order[0]];Classpage.mount(c,d,p,k=>a[k],true);Classpage.fit(c,h,d);new ResizeObserver(()=>Classpage.fit(c,h,d)).observe(h);if(s!==null)Classpage.animate(c,p,s,true,true);</script>",
             "utf8",
         )
-        w = 1200
-        h = round(w * deck["height"] / deck["width"])
         subprocess.run(
             [
                 str(exe),

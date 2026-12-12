@@ -100,7 +100,7 @@ function createInkClearSlider(clearPage) {
   return { track, setAvailable };
 }
 
-function createPresenterInk(deck, finishTransition) {
+function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   const layer = document.createElement("canvas");
   layer.className = "presenter-ink";
   layer.setAttribute("aria-label", "放映批注");
@@ -108,7 +108,7 @@ function createPresenterInk(deck, finishTransition) {
   const pages = new Map();
   const touched = new Set();
   let parentCanvas, logicalHeight = deck.height;
-  let page, mode = "", color = "#ff5555", width = 4, active = null, frame = 0;
+  let page, mode = "", color = initialColor, width = 4, active = null, frame = 0;
   let eraseMode = "pixel", eraseWidth = 20;
   const ring = document.createElement("div");
   ring.className = "ink-erase-ring";
@@ -394,6 +394,7 @@ function createPresenterInk(deck, finishTransition) {
   };
 
   const tools = document.createElement("div");
+  tools.style.setProperty("--ink-color",color);
   tools.className = "ink-tools";
   function button(label, action) {
     const b = document.createElement("button");
@@ -531,7 +532,7 @@ function createPresenterInk(deck, finishTransition) {
     panel.hidden = true;
     updateSettingsButton();
   }
-  function edits() {
+  function edits(wholePages = false) {
     end();
     const changes = [];
     const pagesChanged = [];
@@ -579,6 +580,7 @@ function createPresenterInk(deck, finishTransition) {
       const order = slide.order.filter(id=>!removed.includes(id)).concat(added);
       const steps = slide.steps.filter(step=>!removed.includes(step.target));
       pagesChanged.push({path:["slides",key],value:{...slide,elements,order,steps}});
+      if (wholePages) continue;
       // Preserve independent edits on the same page; the store validates the whole batch.
       for (const id of kept) if (elements[id] !== slide.elements[id])
         changes.push({path:["slides",key,"elements",id],value:elements[id]});
@@ -586,10 +588,25 @@ function createPresenterInk(deck, finishTransition) {
       if (added.length || removed.length) changes.push({path:["slides",key,"order"],value:order});
       if (steps.length !== slide.steps.length) changes.push({path:["slides",key,"steps"],value:steps});
     }
-    return changes.length > 2000 ? pagesChanged : changes;
+    return wholePages || changes.length > 2000 ? pagesChanged : changes;
+  }
+  // Render the original ink, including saved strokes and erasures, without capturing the screen.
+  function whitePNG() {
+    end();
+    const copy=document.createElement("canvas");
+    const scale=Math.min(4096/Math.max(deck.width,logicalHeight),Math.max(2,surfaceWidth/deck.width));
+    copy.width=Math.max(1,Math.round(deck.width*scale));
+    copy.height=Math.max(1,Math.round(logicalHeight*scale));
+    const g=copy.getContext("2d");
+    g.scale(copy.width/deck.width,copy.height/logicalHeight);
+    for(const s of pages.get(page)||[])paint(s,0,true,g);
+    g.globalCompositeOperation="destination-over";
+    g.fillStyle="white";
+    g.fillRect(0,0,deck.width,logicalHeight);
+    return new Promise((resolve,reject)=>copy.toBlob(blob=>blob?resolve(blob):reject(Error("无法生成黑板截图")),"image/png"));
   }
   select("");
-  return { tools, mount, resize, end, edits, get dirty() { return touched.size > 0; }, get enabled() { return !!mode; },
+  return { tools, mount, resize, end, edits, select, whitePNG, get dirty() { return touched.size > 0; }, get enabled() { return !!mode; },
     deactivate() { select(""); },
     closeSettings() { panel.hidden = true; updateSettingsButton(); } };
 }

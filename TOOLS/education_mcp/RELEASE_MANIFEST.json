@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.19.2",
+  "release_id": "mcp-v0.19.3",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
@@ -15,7 +15,7 @@
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
-    "README.md": "34b5ca2ca5aaa21f60670ad169af9d7e059bf1ef43a614317f3f7d663cbf7281",
+    "README.md": "7ef28830ace16c1158cbe5e698a70d14cf2ee59f643380350c25ed52daa9429e",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
     "server.py": "b119e4010500de5213ca54946b0a7720f77ae7febf7bbaabf44f242dcd972230",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
@@ -38,7 +38,7 @@
     "retrieval_jobs.py": "0ac9a85a7a8f46529d0eb2684dab2fff76d8e9fb7ef431d9a09642bbd5c79c84"
   },
   "skill_files": {
-    "SKILLS/education-import-orchestrator/SKILL.md": "bee931cceff5ac303fa98cc13b466e3cea9261f1b90a2c65f09c315777422eab",
+    "SKILLS/education-import-orchestrator/SKILL.md": "4d51bd4678f29d1925b8bbb34d2fb1ff1c3bced351d0655494e50a072f279512",
     "SKILLS/lesson-plan-import/SKILL.md": "5a5dca5d594f97b89bfec2b949a7ff30cabe545fb57d36e2dd8ccdd5feb39f75",
     "SKILLS/lesson-plan-import/agents/openai.yaml": "efdf533c8ba3eb8f4740fd41306af398186482ebece86d9bb665e426ca0eb63f",
     "SKILLS/lesson-plan-import/references/FORMAT.md": "57849afbbc7b745e801d41b787a4d203f43bc92c72cc59f21e37e39528082a85",
@@ -49,18 +49,18 @@
     "SKILLS/textbook-import/SKILL.md": "f02dcad5588600f44fe0245da92da3243c5fcc8a3b21d7360d2db60f4a184c30",
     "SKILLS/curriculum-research-import/scripts/organize.py": "fda56fe12a2e6d38efb34025a0b68550d4060c7ebfd3f538681b96383e6dc020",
     "SKILLS/knowledge-checklist-import/SKILL.md": "9895fe255ea3c0765da5d881b1ac1fea858190ec68e615ef1d029a7d9763ab3d",
-    "SKILLS/ppt-import/scripts/archive_ppt.py": "5a8decc13a39ba909a67adfe8b19322e39d8b90a180ad93f015efecd7545a02e",
+    "SKILLS/ppt-import/scripts/archive_ppt.py": "897489607da73304c96c702a1845f6ee0faf083cac626742f4884767f9fff4e9",
     "SKILLS/exercise-import/SKILL.md": "75a6f2e8e6960c4c0ddea412d57bb975d00e2646d8e863e581b537f71ebc9c0b",
-    "SKILLS/ppt-import/SKILL.md": "fadbf7b81d7b426e8a27e6e5a66a19604f3e8bbdcf4db5e9e3260c06d76b79d9",
+    "SKILLS/ppt-import/SKILL.md": "a7a702b5866b953093bb6390d532111531b4a9f2ee94bce3763d2f393562cc74",
     "SKILLS/curriculum-research-import/SKILL.md": "c07a9f11e3a8200cc837db8bcd030499bb6e8adcf616d9704e174d2e4c1dd0b1",
     "SKILLS/textbook-import/references/FORMAT.md": "b60e70b1252cdb10e955d34b1e248ade640609e5b8e5b7a82fa784a9c9f136f0",
     "SKILLS/instructional-video-import/agents/openai.yaml": "3c9b0ce7e94ef4e805fdc73a6c10e8e4acd3d7479f5e45e8c37cc21f32ef838e",
     "SKILLS/instructional-video-import/SKILL.md": "744742f6bcfa9ea8a1e209a24c2c9a62a41a7feadff49ab59dca13f1e83910d9",
     "SKILLS/instructional-video-import/scripts/video_import.py": "9c56fe5f41e0178c688a5de9d35ed7dab397f338db9d9644cd8bde84b2c97a2d"
   },
-  "bundle_version": "0.19.2",
+  "bundle_version": "0.19.3",
   "tool_manifests": {
-    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "6c68dbc4028f00683d500ac506fba7cab11f10c8567d129d3321cbaffcf73bf2",
+    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "9e0e433d8191acb42812f06fdd5eb52749f2a7e8a1b612306951551c42b0fa8d",
     "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "9775eb99c9fd43ac0b0d1cfb97aa7f2c23a374960aa00ce84c82d6ef1df441bb"
   },
   "version": "0.19.0"

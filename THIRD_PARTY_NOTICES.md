@@ -10,7 +10,7 @@ The Playwright MCP package is installed by npm under its Apache-2.0 license. Qwe
 
 ## Keye (可页)
 
-The embedded Keye 1.6.7 runtime is distributed under AGPL-3.0-only. See [upstream notices](TOOLS/slide_studio/NOTICE).
+The embedded Keye 1.6.9 runtime is distributed under AGPL-3.0-only. See [upstream notices](TOOLS/slide_studio/NOTICE). The bundled MTEF reader is from [mathtypejx](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70) ([MIT](TOOLS/slide_studio/keye_mtef/LICENSE)), with [transpect font maps](TOOLS/slide_studio/keye_mtef/xslt/xsl/fontmaps/LICENSE). Noto Sans SC and Noto Serif SC are provided under the SIL Open Font License ([Sans](TOOLS/slide_studio/ui/fonts/NotoSansSC-OFL.txt), [Serif](TOOLS/slide_studio/ui/fonts/NotoSerifSC-OFL.txt)).
 
 ### Samples
 

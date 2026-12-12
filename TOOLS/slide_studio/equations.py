@@ -32,6 +32,16 @@ def radical(body, degree=()):
 
 def from_mathml(node):
     name = node.tag.split("}")[-1]
+    if name in {"annotation","annotation-xml"}:
+        return []
+    if name=="mfenced":
+        separators="".join(node.get("separators",",").split())
+        body=[]
+        for i,child in enumerate(node):
+            if i and separators:
+                body.append(run(separators[min(i-1,len(separators)-1)]))
+            body.extend(from_mathml(child))
+        return [run(node.get("open","(")),*body,run(node.get("close",")"))]
     parts = [from_mathml(child) for child in node]
     if name == "mfrac" and len(parts) == 2:
         return [fraction(*parts)]

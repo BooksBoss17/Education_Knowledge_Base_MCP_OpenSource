@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS session_messages(
 );
 CREATE INDEX IF NOT EXISTS message_queue ON session_messages(link,state);
 """
-HOSTS = ("Codex", "WorkBuddy", "DSH", "其他 MCP 客户端")
+HOSTS = ("Codex", "WorkBuddy", "DSH", "Claude Code", "其他 MCP 客户端")
 ACTIVE = "state IN ('pairing','bound')"
 TTL = 600
 
@@ -111,8 +111,9 @@ def authorize(db, credential):
     return row
 
 
-def issue(store, deck, room, notify_host=""):
+def issue(store, deck, room, notify_host="", target=""):
     validate_room(room)
+    check(not target or target in HOSTS, "未知的配对软件")
     check(notify_host in ("","workbuddy"),"不支持的窗口通知方式")
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -125,8 +126,8 @@ def issue(store, deck, room, notify_host=""):
         raw = secrets.token_hex(6).upper()
         code = "CP-" + "-".join(raw[i:i+4] for i in range(0, 12, 4))
         key, deadline = uid(), int(time.time()) + TTL
-        db.execute("INSERT INTO session_links(id,deck,room,state,code_hash,expires,wake_endpoint) VALUES(?,?,?,'pairing',?,?,?)",
-                   (key, deck, room, digest(code), deadline,"workbuddy:window" if notify_host else ""))
+        db.execute("INSERT INTO session_links(id,deck,room,state,code_hash,expires,wake_endpoint,host) VALUES(?,?,?,'pairing',?,?,?,?)",
+                   (key, deck, room, digest(code), deadline,"workbuddy:window" if notify_host else "",target))
         return {"link": key, "code": code, "expires": deadline}
 
 
@@ -151,9 +152,21 @@ def disconnect(store, deck, room, link):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         require_owner(db, deck, room, link)
-        db.execute("UPDATE session_links SET state='revoked',token_hash=NULL,code_hash=NULL,version=version+1 WHERE id=?", (link,))
-        db.execute("UPDATE session_messages SET state='cancelled' WHERE link=? AND state IN ('queued','offered','received')", (link,))
+        revoke(db,link)
     return {}
+
+
+def revoke(db,link):
+    db.execute("""UPDATE session_links SET state='revoked',token_hash=NULL,code_hash=NULL,
+               proof_hash=NULL,wake_endpoint='',version=version+1 WHERE id=?""", (link,))
+    db.execute("UPDATE session_messages SET state='cancelled' WHERE link=? AND state IN ('queued','offered','received')", (link,))
+
+
+def revoke_host(db,host):
+    links=db.execute(f"SELECT id FROM session_links WHERE host=? AND {ACTIVE}", (host,)).fetchall()
+    for row in links:
+        revoke(db,row[0])
+    return len(links)
 
 def disconnect_saved(store,deck,link):
     with store.db() as db:
@@ -200,6 +213,21 @@ def status(store, deck, room, since=None, include_recoverable=False):
         return result
 
 
+def selection_enabled(db):
+    option = db.execute("SELECT enabled FROM workspace_options WHERE name='sendSelection'").fetchone()
+    return option is None or bool(option[0])
+
+
+def message_context(db, context):
+    """Freeze the library preference in the same transaction as the message."""
+    scope = scope_of(context)
+    if "adaptive" in context:
+        check(scope == "deck" and type(context["adaptive"]) is bool, "无效的自适应范围")
+    if not selection_enabled(db):
+        return {**context, "selection": []}
+    return context
+
+
 def send(store, deck, room, link, request, message, base, context):
     check(isinstance(request,str) and 0<len(request)<=100, "缺少发送请求标识")
     check(isinstance(message,str) and 0<len(message.strip())<=8000, "留言为空或过长")
@@ -213,6 +241,7 @@ def send(store, deck, room, link, request, message, base, context):
         if old:
             check(old["payload_hash"] == key_hash, "请求 ID 已用于其他留言")
             return {"id":old["id"]}
+        context = message_context(db, context)
         doc = store.version(db,deck,base)
         slide_id = context.get("slide")
         check(isinstance(slide_id,str), "无效的页面标识")
@@ -229,6 +258,8 @@ def send(store, deck, room, link, request, message, base, context):
         scope = scope_of(context)
         if scope != "page":
             ctx["scope"] = scope
+        if context.get("adaptive"):
+            ctx["adaptive"] = True
         fid = uid()
         db.execute("INSERT INTO session_messages(id,link,request,payload_hash,message,context,base,state,retry_at) VALUES(?,?,?,?,?,?,?,'queued',?)",
                      (fid,link,request,key_hash,message,packed(ctx),base,time.time()+(0 if row["wake_endpoint"] else 2)))
@@ -271,7 +302,7 @@ def receive(store, credential, timeout=20, stop=None):
                 authoring = {}
                 scope = scope_of(ctx)
                 if scope != "page":
-                    authoring["authoring"] = brief(doc, scope)
+                    authoring["authoring"] = brief(doc, scope, adaptive=ctx.get("adaptive", False))
                 if scope == "deck":
                     authoring["pages"] = [{"id":i,"title":doc["slides"][i]["title"]} for i in doc["order"]]
                 return {**authoring,"status":"message","feedbackId":m["id"],"link":binding["id"],"deck":binding["deck"],

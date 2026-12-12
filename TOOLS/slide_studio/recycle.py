@@ -18,7 +18,10 @@ def verify_source(path, fingerprints):
         with path.open("rb") as stream:
             candidates = [hashlib.file_digest(stream, "sha256").hexdigest()]
     else:
-        html = path.read_bytes().decode("utf-8-sig")
+        raw = path.read_bytes()
+        if source_fingerprint(path.name,[hashlib.sha256(raw).hexdigest(),str(path.resolve()).casefold()]) in fingerprints:
+            return
+        html = raw.decode("utf-8-sig")
         normalized = html.replace("\r\n", "\n").replace("\r", "\n")
         candidates = [hashlib.sha256(value.encode("utf8")).hexdigest() for value in {html, normalized}]
     if any(source_fingerprint(path.name, [digest]) in fingerprints for digest in candidates):

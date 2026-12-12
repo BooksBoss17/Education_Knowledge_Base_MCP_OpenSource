@@ -2,7 +2,11 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+package = Path(__file__).resolve().parents[1]
+if not (package / "deck.py").is_file():
+    # Development keeps the editor and the adapter in separate product directories.
+    package = package.parent / "软件与内置MCP" / "源码"
+sys.path.insert(0, str(package))
 from deck import check
 from mcp_stdio import TOOLS, invoke_tool
 from portable import export_suffix, filename

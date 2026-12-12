@@ -472,6 +472,7 @@ const StudioMotion = (() => {
   function frames(step, box, object) {
     const spec = describe(step.effect);
     const data = nativeParameters(step);
+    if (data?.rotation != null) return [{rotate:"0deg"},{rotate:data.rotation+"deg"}];
     if (data?.scale) return [{ scale: "1 1" }, { scale: data.scale.join(" ") }];
     if (data?.opacity != null) return [{ opacity: data.opacity }, { opacity: data.opacity }];
     const exiting = spec.group === "out";
