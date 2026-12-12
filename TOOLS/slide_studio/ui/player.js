@@ -27,12 +27,7 @@ window.Classpage = (() => {
       return null;
     }
   }
-  function fontFamily(font) {
-    if (!font || ["system-ui","serif","sans-serif","monospace"].includes(font)) return font;
-    if(/楷|kaiti/i.test(font))return [font,'KaiTi','楷体','"Noto Serif SC"', 'serif'].join(",");
-    if(/华文细黑|STXihei/i.test(font))return [font,'SimHei','"Microsoft YaHei"','"Noto Sans SC"','sans-serif'].join(",");
-    return [font,/宋|仿宋|serif|simsun|fangsong|times|cambria|楷|kaiti/i.test(font) ? '"Noto Serif SC"' : '"Noto Sans SC"'].join(",");
-  }
+  const fontFamily=StudioRichText.family;
 
   // Keep the editable text in the ordinary text property. Only reuse measured
   // runs while their offsets are valid. Rewrites flow within the source box.
@@ -103,7 +98,7 @@ window.Classpage = (() => {
     face.append(root);
     return true;
   }
-  function renderObject(obj, assetURL, live = false, wheelNavigation = false) {
+  function renderObject(obj, assetURL, live = false, wheelNavigation = false, resume = null) {
     const box = el("div", "layer"),
       face = el("div", "visual");
     if (obj.shape) face.dataset.geometry = obj.shape;
@@ -117,7 +112,7 @@ window.Classpage = (() => {
     });
     box.append(face);
     const nativeSkin =
-      obj.asset &&
+      !obj.richChanged && obj.asset &&
       obj.original &&
       Object.keys(obj.original).every((k) => obj.original[k] === obj[k]);
     if(nativeSkin || obj.pptText) {
@@ -137,7 +132,7 @@ window.Classpage = (() => {
         img.alt = obj.name;
         img.draggable = false;
         face.append(img);
-      } else face.append(StudioComponent.create(obj, live, wheelNavigation));
+      } else face.append(StudioComponent.create(obj, live, wheelNavigation, false, resume));
     } else if (nativeSkin || (obj.type === "image" && obj.asset)) {
       const img = el("img");
       if(nativeSkin)img.classList.add("ppt-raster");
@@ -191,13 +186,17 @@ window.Classpage = (() => {
           face.append(row);
         }
       } else {
-        if(obj.type==="text" && obj.poster && Array.isArray(obj.pptDecoration) && obj.fill==="transparent"){
+        if(obj.poster && Array.isArray(obj.pptDecoration) && obj.fill==="transparent"){
           const [x,y,w,h]=obj.pptDecoration;
           Object.assign(face.style,{backgroundImage:'url("'+assetURL(obj.poster)+'")',
             backgroundSize:w*100+"% "+h*100+"%",backgroundRepeat:"no-repeat",
             backgroundPosition:(w===1?0:100*x/(1-w))+"% "+(h===1?0:100*y/(1-h))+"%"});
         }
-        if(obj.type==="text" && renderNativeText(face,obj))return box;
+        if(obj.type==="text" && !obj.richChanged && renderNativeText(face,obj))return box;
+        if(obj.richText?.version===1){
+          StudioRichText.mount(face,obj);
+          return box;
+        }
         face.textContent = obj.text;
         if (obj.type === "text" && obj.original?.text === obj.text && Array.isArray(obj.pptLines)) {
           face.textContent = obj.pptLines.join("\n");
@@ -206,6 +205,8 @@ window.Classpage = (() => {
         if (obj.type === "formula") {
           face.style.fontFamily = '"Cambria Math",serif';
           const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
+          if (math && /^(宋体|simsun|times new roman)$/i.test(obj.font))
+            for(const t of math.querySelectorAll("mtext"))t.style.fontFamily=fontFamily(obj.font);
           if (math) face.replaceChildren(math);
           if (!obj.text.trim() && !math?.textContent) face.classList.add("empty-equation");
         }
@@ -233,6 +234,7 @@ window.Classpage = (() => {
     wheelNavigation = false,
     editWebPage = false,
     scope = null,
+    restored = null,
   ) {
     const interactive = live || editWebPage;
     const oldFrame = canvas.querySelector(":scope > .web-page-frame");
@@ -249,12 +251,20 @@ window.Classpage = (() => {
       if (!reuse) canvas.append(StudioComponent.webPage(slide,assetURL,interactive,wheelNavigation,cacheScope));
     }
     for (const id of slide.order) {
-      const box = renderObject(slide.elements[id], assetURL, live, wheelNavigation);
+      const box = renderObject(slide.elements[id], assetURL, live, wheelNavigation, restored?.get(id));
       box.dataset.object = id;
       canvas.append(box);
     }
   }
-  function groups(steps) {
+  function enabled(slide, s, manual) {
+    if (s.effect !== "component") return true;
+    const mode = slide.elements[s.target]?.playbackMode;
+    return mode !== "interactive" && mode !== "auto" &&
+      !(mode === "hybrid" && manual?.has(s.target));
+  }
+  // Establish click boundaries BEFORE dropping suppressed actions. This
+  // preserves a sibling 'with' reveal without inheriting a skipped delay.
+  function groups(steps, accepts = null) {
     const out = [[]];
     let group = out[0],
       last = 0,
@@ -267,6 +277,7 @@ window.Classpage = (() => {
         last = 0;
         end = 0;
       }
+      if (accepts && !accepts(step)) continue;
       const t =
         (step.trigger === "after" ? end : step.trigger === "with" ? last : 0) +
         step.delay;
@@ -276,14 +287,20 @@ window.Classpage = (() => {
     }
     return out;
   }
+  function timeline(slide, manual, keepSlots = false) {
+    const all = groups(slide.steps, s => enabled(slide, s, manual));
+    return keepSlots ? all : all.filter((g,i) => i === 0 || g.length);
+  }
   function animate(
     canvas,
     slide,
     stepIndex,
     instant = false,
     replayActions = false,
+    blocks = null,
+    retained = null,
   ) {
-    const sequence = groups(slide.steps),
+    const sequence = blocks || timeline(slide),
       timers = [],
       running = [],
       textRuns = [];
@@ -326,7 +343,7 @@ window.Classpage = (() => {
     function applyNode(s,node,animated,performAction) {
       const spec = StudioMotion.describe(s.effect);
       if (spec.group === "component") {
-        if (performAction)
+        if (performAction && !retained?.has(s.target))
           StudioComponent.send(node.querySelector("iframe"), s.action);
         return;
       }
@@ -424,8 +441,11 @@ window.Classpage = (() => {
     const rafs = [];
     for (let i = 0; i <= stepIndex && i < sequence.length; i++) {
       for (const s of sequence[i]) {
-        if (i === stepIndex && !instant)
-          timers.push(setTimeout(() => apply(s, true, true), s.time * 1000));
+        if (i === stepIndex && !instant) {
+          if (!s.time && s.effect==="component" && slide.elements[s.target].playbackMode)
+            apply(s,true,true);
+          else timers.push(setTimeout(() => apply(s, true, true), s.time * 1000));
+        }
         else apply(s, false, replayActions);
       }
     }
@@ -490,9 +510,33 @@ window.Classpage = (() => {
       b.onclick = action;
       return b;
     }
+    const manual = new Set(), saved = new Map();
+    // Session-only LRU by page. Bound total retained JSON as well as each payload.
+    let savedUnits = 0;
+    function saveState(id, value, size) {
+      const pageMap = saved.get(page) || new Map();
+      saved.delete(page);
+      savedUnits -= pageMap.get(id)?.size || 0;
+      if (value===null) pageMap.delete(id);
+      else {
+        pageMap.set(id,{value,manual:manual.has(id),size});
+        savedUnits += size;
+      }
+      if (pageMap.size) saved.set(page,pageMap);
+      while (savedUnits > 2*1024*1024 || saved.size>128) {
+        const [oldPage, items]=saved.entries().next().value;
+        for (const item of items.values()) savedUnits -= item.size;
+        saved.delete(oldPage);
+      }
+    }
+    const active = () => timeline(current(), manual, true);
+    function nextIndex() {
+      return active().findIndex((g,i) => i > step && g.length);
+    }
     function next() {
-      if (step < groups(current().steps).length - 1) {
-        step++;
+      const index = nextIndex();
+      if (index >= 0) {
+        step = index;
         draw(false);
       } else if (page < deck.order.length - 1) {
         page++;
@@ -501,9 +545,13 @@ window.Classpage = (() => {
       }
     }
     function previous() {
-      if (step > 0) {
-        step--;
-        draw(false, true);
+      const blocks = active();
+      if (step > 0 && blocks.some((g,i)=>i>0 && i<=step && g.length)) {
+        const rewind = new Set((blocks[step] || []).filter(s=>s.effect==="component").map(s=>s.target));
+        for (const group of triggered.values()) for (const s of group)
+          if (s.effect==="component") rewind.add(s.target);
+        do { step--; } while (step > 0 && !blocks[step]?.length);
+        draw(false, true, rewind);
       } else if (page > 0) {
         page--;
         step = groups(current().steps).length - 1;
@@ -520,11 +568,14 @@ window.Classpage = (() => {
         if(!deciding && !boards.active)goToPage(page+1);
       },delay);
     }
-    function draw(change, instant = false) {
+    function draw(change, instant = false, rewind = null) {
+      const retained = new Set();
       if (change || instant) ink.end();
       cancel();
       if (change || instant) {triggered.clear();triggerPositions.clear();}
       if (change) {
+        manual.clear();
+        for (const [id, item] of saved.get(page) || []) if (item.manual) manual.add(id);
         finishMorph?.();
         finishMorph = null;
         transitionAnimation?.cancel();
@@ -563,15 +614,36 @@ window.Classpage = (() => {
           stage.insertBefore(canvas, notes);
         }
       }
-      if (change || instant) mount(canvas, deck, current(), assetURL, true, true, false,
-        opts.deckId?{deck:opts.deckId,page:deck.order[page]}:null);
+      if (change) mount(canvas, deck, current(), assetURL, true, true, false,
+        opts.deckId?{deck:opts.deckId,page:deck.order[page]}:null, saved.get(page));
+      else if (instant) {
+        // Detaching even briefly reloads an iframe. Leave autonomous scenes
+        // attached, rebuilding only layers whose animation must be replayed.
+        for (const old of [...canvas.querySelectorAll(":scope > [data-object]")]) {
+          const id=old.dataset.object, obj=current().elements[id];
+          if (obj.type==="component" && (["interactive","auto"].includes(obj.playbackMode) ||
+              (obj.playbackMode==="hybrid" && manual.has(id)))) continue;
+          // Undoing a caption must not restart an unrelated local clip.
+          if (obj.type==="component" && rewind && !rewind.has(id) &&
+              ((obj.playbackMode==="step" && obj.localPlayback) || obj.playbackMode==="hybrid")) {
+            retained.add(id);
+            continue;
+          }
+          const box=renderObject(obj,assetURL,true,true);
+          box.dataset.object=id;
+          old.replaceWith(box);
+        }
+      }
+      const blocks=active();
+      step=Math.min(step,blocks.length-1);
+      while (step>0 && !blocks[step].length) step--;
       const scale = fit(canvas, stage, deck);
       if (change || instant) ink.mount(canvas, deck.order[page], scale);
       notes.textContent = current().notes || current().title;
-      cancel = animate(canvas, current(), step, instant, instant);
+      cancel = animate(canvas, current(), step, instant, instant, blocks, retained);
       for(const group of triggered.values()) cancel.triggerGroup(group,true);
       status.textContent =
-        page + 1 + " / " + deck.order.length + "　·　步骤 " + step;
+        page + 1 + " / " + deck.order.length + "　·　步骤 " + blocks.slice(1,step+1).filter(g=>g.length).length;
       if (change && current().transition !== "none") {
         const frames = StudioMotion.transition(current().transition, {
           w: deck.width,
@@ -621,8 +693,8 @@ window.Classpage = (() => {
       lastSlide = current();
       clearTimeout(advanceTimer);
       advanceAt=0;
-      const blocks=groups(current().steps), ms=current().pptAdvanceMs;
-      if (Number.isFinite(ms) && ms>=0 && page+1<deck.order.length && step===blocks.length-1) {
+      const ms=current().pptAdvanceMs;
+      if (!manual.size && Number.isFinite(ms) && ms>=0 && page+1<deck.order.length && !blocks.slice(step+1).some(g=>g.length)) {
         const tail=Math.max(0,...blocks[step].map(s=>(s.time+s.duration)*1000));
         scheduleAdvance(Math.max(ms,instant?0:tail));
       }
@@ -843,9 +915,26 @@ window.Classpage = (() => {
     }
     function componentMessage(event) {
       const data = event.data;
-      if (deciding || boards.active || !["studio-wheel","studio-contextmenu","studio-web-exit","studio-arrow"].includes(data?.type)) return;
+      if (deciding || boards.active || !["studio-wheel","studio-contextmenu","studio-web-exit","studio-arrow","studio-manual","studio-state"].includes(data?.type)) return;
       const frame = [...canvas.querySelectorAll("iframe.component-frame, iframe.web-page-frame")].find(f => f.contentWindow === event.source);
       if (!frame) return;
+      if (data.type === "studio-manual" || data.type === "studio-state") {
+        const id=frame.closest("[data-object]")?.dataset.object, obj=current().elements[id];
+        if (!id || obj?.type!=="component" || !["interactive","hybrid"].includes(obj.playbackMode)) return;
+        if (data.type === "studio-manual") {
+          if (!StudioComponent.takeControl(frame)) return;
+          manual.add(id);
+          clearTimeout(advanceTimer);
+          advanceAt=0;
+          const item=saved.get(page)?.get(id);
+          if (item) item.manual=true;
+        } else if (obj.rememberState && typeof data.state==="string" && data.state.length<=16384) {
+          let value;
+          try { value=JSON.parse(data.state); } catch { return; }
+          saveState(id,value,data.state.length);
+        }
+        return;
+      }
       if (data.type === "studio-arrow") {
         if (!menu.visible && document.activeElement === frame) navigateKey(data.key);
         return;
@@ -858,22 +947,33 @@ window.Classpage = (() => {
         navigateByWheel(data.delta);
     }
     const click = (e) => {
-      if (deciding || ink.enabled || boards.active || e.target.closest(".board-pane,.board-tab")) return;
+      if (deciding || ink.enabled || boards.active || e.target.closest(".board-pane,.board-tab,iframe.component-frame")) return;
       const source=e.target.closest("[data-object]")?.dataset.object;
       if (source && !e.target.closest("audio,video,button")) {
         const actions=current().steps.filter(s=>s.pptTrigger===source);
         if(actions.length) {
-          const blocks=groups(actions.map(s=>({...s,pptTrigger:null}))).filter(g=>g.length);
-          const index=triggerPositions.get(source)||0, group=blocks[index], key=source+":"+index;
+          const blocks=groups(actions.map(s=>({...s,pptTrigger:null})),s=>enabled(current(),s,manual)).filter(g=>g.length);
+          if (!blocks.length) {
+            if (current().pptAdvanceClick!==false || nextIndex()>=0) next();
+            return;
+          }
+          const index=(triggerPositions.get(source)||0)%blocks.length, group=blocks[index], key=source+":"+index;
           triggerPositions.set(source,(index+1)%blocks.length);
           triggered.delete(key);triggered.set(key,group);
           cancel.triggerGroup(group,false);return;
         }
       }
       if (!e.target.closest("audio,video,button,.speaker-notes") &&
-          (current().pptAdvanceClick!==false || step<groups(current().steps).length-1)) next();
+          (current().pptAdvanceClick!==false || nextIndex()>=0)) next();
     };
     stage.addEventListener("click", click);
+    function localPlayback(event) {
+      if (!canvas.contains(event.target)) return;
+      clearTimeout(advanceTimer);
+      advanceAt = 0;
+      remaining = null;
+    }
+    stage.addEventListener("studio-local-playback", localPlayback);
     stage.addEventListener("contextmenu", contextMenu);
     controls.addEventListener("contextmenu", contextMenu);
     controls.addEventListener("pointerdown", menu.close);
@@ -904,6 +1004,8 @@ window.Classpage = (() => {
     barObserver.observe(controls);
     draw(true);
     const dispose = () => {
+      manual.clear();
+      saved.clear();
       clearTimeout(advanceTimer);
       ink.end();
       boards.dispose();
@@ -916,6 +1018,7 @@ window.Classpage = (() => {
       underlay?.remove();
       document.removeEventListener("keydown", key);
       stage.removeEventListener("click", click);
+      stage.removeEventListener("studio-local-playback", localPlayback);
       stage.removeEventListener("wheel", wheel);
       controls.removeEventListener("wheel", wheel);
       stage.removeEventListener("contextmenu", contextMenu);
@@ -971,5 +1074,5 @@ window.Classpage = (() => {
     }
     start();
   }
-  return { styleCanvas, mount, renderObject, groups, animate, fit, play, playOffline };
+  return { styleCanvas, mount, renderObject, groups, timeline, enabled, animate, fit, play, playOffline };
 })();

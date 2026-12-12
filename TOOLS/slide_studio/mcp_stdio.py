@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import sys
 import threading
 
@@ -28,17 +29,21 @@ TOOLS = {
         props({"code": STR, "host": {"type":"string", "enum":list(session_link.HOSTS)}, "label": STR, "thread": STR}, ["code","host"]),
     ),
     "session_receive": (
-        "Wait for the oldest item addressed to this conversation (0–45 seconds, default 20). History and selected objects are frozen at send time. Acknowledge the feedbackId, then reply. An unfinished item may be redelivered; timeout means no message.",
+        "在当前绑定会话取一条留言。status=message 时先用返回的 feedbackId 调用 studio_session_ack，再制作或修改当前稿。未结束的留言可能再次返回。timeout=0 立即取件，默认等 20 秒，最多 45 秒。",
         props({"credential": STR, "timeout": {"type":"integer","minimum":0,"maximum":45}}, ["credential"]),
     ),
     "session_ack": (
-        "Confirm this chat actually received a delivered item. Idempotent.",
+        "领取后立即确认，参数 feedback_id 使用上一步返回的 feedbackId。可安全重复确认。随后调用 studio_session_reply 提交内容。",
         props({"credential": STR, "feedback_id": STR}, ["credential","feedback_id"]),
     ),
     "session_reply": (
-        "Reply to a received item. Edits apply atomically to its page, or across this deck only when the received context.scope is deck. Default base is the original revision; inspect conflicts before explicitly rebasing. Retry with identical arguments. " + OMML_RULE,
+        "回写已绑定的可页文稿。直接传 credential、feedback_id、reply 和 edits 数组，不包 command，不传目录。每项形如 {path:['slides','p1','title'],value:'新标题'}。仅 scope=deck 可跨页。默认使用留言当时版本；有冲突先检查再重定基线。相同提交可重试。"+OMML_RULE,
         props({"credential":STR,"feedback_id":STR,"reply":STR,"outcome":{"type":"string","enum":["resolved","needs_input"]},
-               "base":{"type":"integer","minimum":0},"edits":{"type":"array","items":{"type":"object"}}}, ["credential","feedback_id","reply"]),
+               "base":{"type":"integer","minimum":0},
+               "draft_sha256":{"type":"string","description":"本地长内容可选。将 UTF-8 JSON edits 数组写到 receive 返回的 localDraft.path，传入该文件的 SHA-256 代替 edits。"},
+               "edits":{"type":"array","items":{"type":"object",
+                  "properties":{"path":{"type":"array","items":STR},"value":{"description":"原生 JSON 值，保留对象、数组和数字类型"},"remove":{"type":"boolean"}},
+                  "required":["path"]}}}, ["credential","feedback_id","reply"]),
     ),
     "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
     "library": ("List locally editable presentations.", props({}, [])),
@@ -46,7 +51,7 @@ TOOLS = {
         "Inspect page list or a single slide, stable object IDs, ordered steps and revision.",
         props({"id": STR, "slide": STR}, ["id"]),
     ),
-    "create": ("Begin HTMLPPT authoring. Returns the real canvas and creative brief: plan sections and pages, then design HTML scenes before sequencing them. Optional width and height are canvas units.", props({"title": STR, "width":{"type":"number","minimum":20,"maximum":10000}, "height":{"type":"number","minimum":20,"maximum":10000}}, ["title"])),
+    "create": ("用可页创建幻灯片。按返回的真实画布和创作指引设计，自动判断每个组件由谁控制，普通信息保持可编辑。Optional width and height are canvas units.", props({"title": STR, "width":{"type":"number","minimum":20,"maximum":10000}, "height":{"type":"number","minimum":20,"maximum":10000}}, ["title"])),
     "import": (
         "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
         props({"path": STR}, ["path"]),
@@ -83,9 +88,64 @@ TOOLS = {
 }
 
 
+def _wire_arguments(name, args):
+    """Restore JSON primitives only in known typed slots of nested MCP edits.
+
+    Some clients quote numbers/booleans inside generic object schemas.
+    Never reinterpret text, ids, parameters, HTML, feedback, or unknown keys.
+    The document validator and optimistic revision checks still run.
+    """
+    def scalar(value, kind="number"):
+        if not isinstance(value,str) or len(value)>48:
+            return value
+        try:
+            parsed=json.loads(value)
+        except ValueError:
+            return value
+        if kind=="bool":
+            return parsed if type(parsed) is bool else value
+        if type(parsed) is int or (type(parsed) is float and math.isfinite(parsed)):
+            return parsed
+        return value
+
+    def convert(path, value):
+        if path in (["width"],["height"]):
+            return scalar(value)
+        if not path or path[0]!="slides":
+            return value
+        if len(path)==3 and path[2] in ("transitionDuration","pptAdvanceMs"):
+            return scalar(value)
+        if len(path)==5 and path[2]=="elements":
+            if path[4] in ("x","y","w","h","rotation","size"):
+                return scalar(value)
+            if path[4] in ("bold","rememberState"):
+                return scalar(value,"bool")
+        if len(path)==3 and path[2]=="steps" and isinstance(value,list):
+            return [{k:scalar(v) if k in ("duration","delay") else v for k,v in item.items()}
+                    if isinstance(item,dict) else item for item in value]
+        if (len(path)<=2 or (len(path)<=4 and path[2]=="elements")) and isinstance(value,dict):
+            return {k:convert(path+[k],v) for k,v in value.items()}
+        return value
+
+    if name not in ("edit","session_reply"):
+        return args
+    data=args.get("command") if name=="edit" else args
+    if not isinstance(data,dict):
+        return args
+    data=data.copy()
+    if "base" in data:
+        data["base"]=scalar(data["base"])
+    if isinstance(data.get("edits"),list):
+        data["edits"]=[{**item,"value":convert(item["path"],item["value"])}
+                       if isinstance(item,dict) and "value" in item and isinstance(item.get("path"),list)
+                       else item for item in data["edits"]]
+    return {**args,"command":data} if name=="edit" else data
+
+
 def invoke_tool(store, name, args, stop=None):
     from studio import agent_call
     from snapshot import snapshot
+    args = _wire_arguments(name, args)
 
     if name == "snapshot":
         data = snapshot(store, **args)
@@ -146,7 +206,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.8.1",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.9.0",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
                               "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}

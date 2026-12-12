@@ -9,7 +9,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from deck import Conflict, apply_edits, asset_ids, check, uid, validate
-from authoring import check_reply_scope
+from authoring import animation_review, check_reply_scope
 import session_link
 import web_cache
 import document_history
@@ -28,6 +28,8 @@ def edit_label(row):
     prop = path[-1]
     if path == ["boards"]:
         return "保存黑板"
+    if len(path)>=5 and path[4]=="richText":
+        return "编辑文字与公式"
     if path == ["title"] or (path[:1] == ["slides"] and len(path) == 3 and prop == "title"):
         return "重命名幻灯片" if len(path) == 1 else "修改页标题"
     if path == ["order"]:
@@ -481,7 +483,10 @@ class Store:
             "SELECT body FROM versions WHERE deck=? AND revision=?", (key, revision)
         ).fetchone()
         check(row, "未找到幻灯片版本")
-        return normalize(json.loads(row[0]))
+        deck=json.loads(row[0])
+        from ppt_richtext import hydrate
+        hydrate(db,key,deck)
+        return normalize(deck)
 
     def state(self, key, *, opened=False, since=0):
         with self.db() as db:
@@ -574,7 +579,23 @@ class Store:
                     if not feedback:
                         raise Conflict("意见已处理或不存在")
                     check_reply_scope(json.loads(feedback["context"]), cmd["edits"], allow_page_replacement=True)
+                before = cur
                 cur = apply_edits(cur, self.version(db, key, base), cmd["edits"], authored=authored)
+                if authored:
+                    review = []
+                    for pid, page in cur["slides"].items():
+                        prior = before["slides"].get(pid, {})
+                        if page == prior:
+                            continue
+                        for item in animation_review(page):
+                            k = item["object"]
+                            if (page["elements"][k] != prior.get("elements", {}).get(k)
+                                    or page["steps"] != prior.get("steps")):
+                                review.append(dict(item, slide=pid))
+                        if len(review) >= 20:
+                            break
+                    if review:
+                        result["animationReview"] = review[:20]
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
                 redo.clear()

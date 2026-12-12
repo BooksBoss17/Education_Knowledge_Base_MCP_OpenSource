@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
 from deck import Conflict, apply_edits, blank, check, uid
-from authoring import brief, canvas
+from authoring import animation_review, brief, canvas
 from example import example
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
 from ppt_fonts import FONTS, font_css
@@ -266,9 +266,13 @@ def agent_call(store, name, args):
         return {"revision": state["revision"], "feedback": state["feedback"]}
     check(name == "inspect", "未知操作")
     if args.get("slide"):
+        inspected = state["deck"]["slides"][args["slide"]]
+        from richtext import GUIDE
         return {
             "revision": state["revision"],
-            "slide": state["deck"]["slides"][args["slide"]],
+            "slide": inspected,
+            **({"richTextEditing":GUIDE} if any("richText" in o for o in inspected["elements"].values()) else {}),
+            "animationReview": animation_review(inspected),
             "canvas": canvas(state["deck"]),
         }
     return {
@@ -355,6 +359,9 @@ class HTTP(BaseHTTPRequestHandler):
         if not write and path in {
             "/",
             "/editor.js",
+            "/equation-editor.js",
+            "/text-editor.js",
+            "/text-editor.css",
             "/editor-preview.js",
             "/editor-layout.js",
             "/settings-screen.js",
@@ -501,6 +508,17 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             args = json.loads(data or b"{}")
+            if path == "/api/equation":
+                from equations import office_math,check_omml
+                from richtext import linear,math_root
+                source=args.get("text","")
+                check(isinstance(source,str) and len(source)<=16000,"公式输入过长")
+                markup=args.get("omml") or office_math(source.strip())
+                root=math_root(markup)
+                if args.get("validate"):
+                    check_omml(markup)
+                self.send(200,{"omml":markup,"text":linear(root)})
+                return
             if path == "/api/model-profiles":
                 self.send(200,model_profiles.change(store,args))
                 return

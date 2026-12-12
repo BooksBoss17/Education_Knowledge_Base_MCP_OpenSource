@@ -251,8 +251,20 @@ def input_for_omml(node):
             return r"\frac{" + field("num") + "}{" + field("den") + "}"
         if name in {"sSub","sSup","sSubSup"}:
             return field("e") + "".join(op+"{"+field(k)+"}" for op,k in [("_","sub"),("^","sup")] if field(k))
-        if name == "rad" and not field("deg"):
-            return r"\sqrt{" + field("e") + "}"
+        if name == "rad":
+            degree=field("deg")
+            return r"\sqrt" + ("["+degree+"]" if degree else "") + "{" + field("e") + "}"
+        if name=="d":
+            def delimiter(k,default):
+                value=item.find(f"{{{NS}}}dPr/{{{NS}}}"+k)
+                return value.get(f"{{{NS}}}val",default) if value is not None else default
+            return delimiter("begChr","(")+delimiter("sepChr","|").join(map(linear,children))+delimiter("endChr",")")
+        if name=="nary":
+            symbol=item.find(f"{{{NS}}}naryPr/{{{NS}}}chr")
+            sign=symbol.get(f"{{{NS}}}val","∫") if symbol is not None else "∫"
+            return sign+"_{"+field("sub")+"}^{"+field("sup")+"}"+field("e")
+        if name in ("m","mr","eqArr"):
+            return ("，" if name=="mr" else "；").join(map(linear,children))
         raise ValueError(name)
     try:
         return linear(node)
@@ -270,10 +282,26 @@ def normalize_object(obj, old=None):
 
 
 def normalize(deck, previous=None, *, authored=False):
+    from richtext import sync,follow_paragraphs
+    from ppt_richtext import recover
     for page_id, slide in deck["slides"].items():
-        old = (previous or {}).get("slides", {}).get(page_id, {}).get("elements", {})
+        old_page = (previous or {}).get("slides", {}).get(page_id, {})
+        old = old_page.get("elements", {})
+        keep_timeline=old_page.get("steps")==slide.get("steps")
         for key,obj in slide["elements"].items():
             prior = old.get(key, {})
+            if prior.get("pptTableLocked") and any(obj.get(k)!=prior.get(k) for k in
+                    ("omml","text","richText","font","size","color","align","bold","fill")):
+                raise ValueError("此公式表格含复杂结构，请在源文件中修改后再导入")
+            if not previous and not authored:
+                recover(obj)
+            if "richText" in obj:
+                sync(obj,prior,authored)
+                if keep_timeline and prior.get("richText"):
+                    follow_paragraphs(slide["steps"],key,prior["richText"],obj["richText"])
+                continue
+            if "richText" in prior and obj.get("type") in ("text","formula"):
+                raise ValueError("请保留 richText，按片段修改文字和公式")
             if not authored:
                 normalize_object(obj, prior)
                 continue

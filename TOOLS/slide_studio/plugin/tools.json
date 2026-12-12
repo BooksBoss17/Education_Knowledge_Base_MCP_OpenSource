@@ -34,7 +34,7 @@
   },
   {
     "name": "studio_session_receive",
-    "description": "Wait for the oldest item addressed to this conversation (0–45 seconds, default 20). History and selected objects are frozen at send time. Acknowledge the feedbackId, then reply. An unfinished item may be redelivered; timeout means no message.",
+    "description": "在当前绑定会话取一条留言。status=message 时先用返回的 feedbackId 调用 studio_session_ack，再制作或修改当前稿。未结束的留言可能再次返回。timeout=0 立即取件，默认等 20 秒，最多 45 秒。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -55,7 +55,7 @@
   },
   {
     "name": "studio_session_ack",
-    "description": "Confirm this chat actually received a delivered item. Idempotent.",
+    "description": "领取后立即确认，参数 feedback_id 使用上一步返回的 feedbackId。可安全重复确认。随后调用 studio_session_reply 提交内容。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -75,7 +75,7 @@
   },
   {
     "name": "studio_session_reply",
-    "description": "Reply to a received item. Edits apply atomically to its page, or across this deck only when the received context.scope is deck. Default base is the original revision; inspect conflicts before explicitly rebasing. Retry with identical arguments. 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
+    "description": "回写已绑定的可页文稿。直接传 credential、feedback_id、reply 和 edits 数组，不包 command，不传目录。每项形如 {path:['slides','p1','title'],value:'新标题'}。仅 scope=deck 可跨页。默认使用留言当时版本；有冲突先检查再重定基线。相同提交可重试。所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -99,10 +99,31 @@
           "type": "integer",
           "minimum": 0
         },
+        "draft_sha256": {
+          "type": "string",
+          "description": "本地长内容可选。将 UTF-8 JSON edits 数组写到 receive 返回的 localDraft.path，传入该文件的 SHA-256 代替 edits。"
+        },
         "edits": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "value": {
+                "description": "原生 JSON 值，保留对象、数组和数字类型"
+              },
+              "remove": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ]
           }
         }
       },
@@ -165,7 +186,7 @@
   },
   {
     "name": "studio_create",
-    "description": "Begin HTMLPPT authoring. Returns the real canvas and creative brief: plan sections and pages, then design HTML scenes before sequencing them. Optional width and height are canvas units.",
+    "description": "用可页创建幻灯片。按返回的真实画布和创作指引设计，自动判断每个组件由谁控制，普通信息保持可编辑。Optional width and height are canvas units.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -223,7 +244,7 @@
   },
   {
     "name": "studio_edit",
-    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. Self-contained HTML/SVG/Canvas/WebGL and inline JavaScript are supported in a component, including full-canvas scenes. Put code in html, scalar controls in parameters (window.studioParams), actions as an array of unique strings, e.g. ['推进']; each timeline action must match a declared string. Listen for window's 'studio-action' event (event.detail = action name); a slide step targets the component with effect='component', trigger='click', action, duration=0, delay=0. Back rebuilds the scene and replays earlier actions; design for replay, including user-generated measurements. Use presets for simple reveals when appropriate. Preserve native editable text and meaningful static evidence. 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
+    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. 先想清动态能揭示什么、操作会改变什么结果，以及操作后按下一步该出现什么。按用途逐对象自主设计，尊重用户指定，形式、镜头和节奏自由。普通信息可用原生对象，变化或因果值得展示时可做动态。新 component 在顶层写 playbackMode。连续观看用 auto，按顺序推进用 step。两者按需选 localPlayback=pause/replay/basic(暂停和重播)/full(含倍速)，用 window.studioClock.now() 的秒数驱动画面，给右下角留位。直接试参数、输入或比较用 interactive，actions=[]。既要按步引导又能自由探索就用 hybrid，可自行判断。两种交互都可用 window.studioIntro(t=>draw(t)) 演示开场，t 为秒，返回 false 结束，手动接管会停止示范。操作后保留结果，下一步只推进尚未展示的内容，如同组文字。避免重复播放、空点击和自制翻页按钮。 组件 html 内嵌 HTML/CSS/JS、SVG、Canvas 或 WebGL，离线自包含。parameters 为标量，读 window.studioParams。仅 step 或 hybrid 声明 actions 字符串数组，用 addEventListener('studio-action',e=>... ) 按 e.detail 切换状态。幻灯片 steps 用 {target:对象ID,effect:'component',trigger:'click',action:已声明的名称,duration:0,delay:0}。分步用绝对状态。局部播放也支持在 CSS 动画元素上标 data-studio-motion。仅调播放节奏的自制按钮标 data-studio-transport。特殊手势调用 window.studioTakeControl()，自定开场计时器须监听 window.studioIntroSignal 的 abort 及时停止。跨页仍需保留比较结果时写 rememberState:true，在操作后调用 window.studioSaveState(精简的非敏感状态)，初始化读 window.studioInitialState。 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
     "inputSchema": {
       "type": "object",
       "properties": {

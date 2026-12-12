@@ -27,9 +27,11 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 `complete=false` 表示有链接跳过、目录不可读或扫描中出现错误；此时给用户说明覆盖范围。子目录行也标记是否完整，无法读取的目录会标为部分统计。返回错误及跳过链接的总数和各自最多 100 条样例。盘点只读取文件系统元数据。连接时使用的 `inspect` 仍只核对已配置的框架目录。
 
-## 可页 1.6.9 与语音提供方
+## 可页 1.9.0 与语音提供方
 
-可页 1.6.9 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，保留黑板和批注，并与同机可页的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
+可页 1.9.0 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，保留黑板和批注，并与同机可页的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
+
+可在同一文本框内修改文字与行内公式。交互演示由操作者接管后，翻页保留当前结果。制作物理演示时可选用[可页物理演示技能](SKILLS/keye-physics-demonstrations/SKILL.md)。
 
 语音转写支持本地 Qwen 或用户配置的 HTTP 识别和对齐服务。可选择原生时间戳、独立对齐或仅转写。[语音配置和可选安装](TOOLS/speech_transcribe/README.md)
 

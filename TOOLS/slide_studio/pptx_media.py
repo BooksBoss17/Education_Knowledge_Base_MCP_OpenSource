@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from equations import NS as MATH, input_for_omml
 from pptx_motion import attach_motion
 from ppt_timing import restore
+from ppt_richtext import active, attach_body, slide_theme
 
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MIME = {
@@ -85,6 +86,7 @@ def groups_for_export(source):
 def attach(store, deck, source, *, progress=None):
     warnings = set()
     converted={}
+    themes={}
     with ZipFile(source) as z:
         doc = "ppt/presentation.xml"
         links = relations(z, doc)
@@ -99,10 +101,11 @@ def attach(store, deck, source, *, progress=None):
             local = relations(z, part)
             slide = deck["slides"][deck["order"][i]]
             slide_xml = ET.fromstring(z.read(part))
+            theme=slide_theme(z,part,slide_xml,themes)
             shapes = slide_xml.find(".//{*}spTree")
             if shapes is None:
                 continue
-            for shape in shapes.iter():
+            for shape in active(shapes):
                 if shape.tag.rsplit("}",1)[-1] not in {"sp","pic","graphicFrame","cxnSp"}:
                     continue
                 meta = shape.find("./*/{*}cNvPr")
@@ -110,14 +113,15 @@ def attach(store, deck, source, *, progress=None):
                     continue
                 target = slide["elements"].get(f"s{i + 1}-" + meta.get("id", ""))
                 equations = shape.findall(f".//{{{MATH}}}oMath")
+                structured=target and attach_body(target,shape,theme=theme)
                 # A text box may mix prose and math. Keep its WPS appearance in that case.
-                if (target and len(equations) == 1 and shape.tag.endswith("}sp") and
+                if (target and not structured and len(equations) == 1 and shape.tag.endswith("}sp") and
                         not any((t.text or "").strip() for t in shape.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/main}r/{http://schemas.openxmlformats.org/drawingml/2006/main}t"))):
                     target.update(type="formula", text=input_for_omml(equations[0]),
                                   omml=ET.tostring(equations[0], encoding="unicode"))
                     if "original" in target:
                         target["original"].update(type="formula", text=target["text"])
-                elif equations and target:
+                elif equations and target and not structured:
                     # Keep rich paragraphs in document order. Never infer math from a picture.
                     drawing="{http://schemas.openxmlformats.org/drawingml/2006/main}"
                     math=f"{{{MATH}}}"
@@ -164,6 +168,11 @@ def attach(store, deck, source, *, progress=None):
                         warnings.add(f"第 {i+1} 页旧式公式 {meta.get('name','')} 未能解析为 OMML，请核对原外观。")
                 if target and target.get("omml") and "original" in target:
                     target["original"].update({k:target[k] for k in ("type","text","omml")})
+                if target and shape.tag.endswith("}sp") and not structured and equations:
+                    warnings.add(f"第 {i+1} 页的 {target.get('name','')} 无法完整分段，已保留原外观及公式。")
+                if target and equations and shape.find(".//{*}tbl") is not None and not structured:
+                    target["pptTableLocked"]=True
+                    warnings.add(f"第 {i+1} 页含复杂公式表格，保留原外观，不展开编辑。")
                 media = [
                     e
                     for e in shape.iter()

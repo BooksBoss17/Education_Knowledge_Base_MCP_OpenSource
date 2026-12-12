@@ -63,10 +63,11 @@ const StudioComponent = (() => {
       });
     });
   }, {once:true});`;
-  function officeFormula(xml) {
+  function officeFormula(xml, markSlots=false) {
     const ns = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
     if (root.namespaceURI !== ns || !["oMath", "oMathPara"].includes(root.localName)) return null;
+    const slots = markSlots ? new Map([...root.getElementsByTagNameNS(ns,"t")].map((el,i)=>[el,i])) : null;
     const math = (name, ...children) => {
       const node = document.createElementNS("http://www.w3.org/1998/Math/MathML", name);
       node.append(...children);
@@ -81,7 +82,11 @@ const StudioComponent = (() => {
       };
       const prop = (key, fallback) => node.firstElementChild?.localName === name+"Pr"
         ? node.firstElementChild.getElementsByTagNameNS(ns,key)[0]?.getAttributeNS(ns,"val") ?? fallback : fallback;
-      if (name === "t") return math("mtext",node.textContent);
+      if (name === "t") {
+        const text=math("mtext",node.textContent || (markSlots?"□":""));
+        if(slots)text.dataset.leaf=slots.get(node);
+        return text;
+      }
       if (name === "f") return math("mfrac",part("num"),part("den"));
       if (name === "rad") return prop("degHide","0") === "1" || !part("deg").textContent
         ? math("msqrt",part("e")) : math("mroot",part("e"),part("deg"));
@@ -91,6 +96,9 @@ const StudioComponent = (() => {
       if (name === "limUpp" || name === "limLow") return math(name === "limUpp" ? "mover" : "munder",part("e"),part("lim"));
       if (name === "d") return math("mrow",math("mo",prop("begChr","(")),...kids.map(convert),math("mo",prop("endChr",")")));
       if (name === "nary") return math("mrow",math("munderover",math("mo",prop("chr","∫")),part("sub"),part("sup")),part("e"));
+      if (name === "acc") return math("mover",part("e"),math("mo",prop("chr","ˆ")));
+      if (name === "bar") return math(prop("pos","top")==="bot"?"munder":"mover",part("e"),math("mo","¯"));
+      if (name === "eqArr") return math("mtable",...kids.map(n=>math("mtr",math("mtd",convert(n)))));
       if (name === "mr") return math("mtr",...kids.map(n => math("mtd",convert(n))));
       return math(name === "m" ? "mtable" : "mrow", ...kids.map(convert));
     }
@@ -170,7 +178,163 @@ const StudioComponent = (() => {
     addEventListener("pointercancel",e=>{if(e.pointerId===pointer){pointer=null;tell("cancel",e);}},true);
     addEventListener("contextmenu",e=>{e.preventDefault();tell("menu",e);},true);
   }
-  function create(obj, live, wheelNavigation = false, editing = false) {
+  // This function is serialised into the sandbox. Explicit state only: never
+  // scrape inputs, HTML or the storage of a live page.
+  function playbackBridge(mode, saved, remember, guided, local) {
+    window.studioPlaybackMode = mode;
+    window.studioInitialState = saved;
+    let claimed = !guided && (mode === "hybrid" || mode === "interactive");
+    const tell = (type, state) => parent.postMessage({type, state}, "*");
+    // Only the opening demonstration is cancellable. A scene's rendering
+    // loop, subsequent user input and unrelated timers must keep working.
+    const intro = new AbortController();
+    if (claimed || saved !== null) intro.abort();
+    window.studioIntroSignal = intro.signal;
+    window.studioIntro = draw => {
+      if (intro.signal.aborted || typeof draw !== "function") return;
+      let start;
+      const tick = time => {
+        if (intro.signal.aborted) return;
+        start ??= time;
+        if (draw((time-start)/1000) !== false && !intro.signal.aborted) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    };
+    // Explicit scene clock. Avoid patching global timers or freezing the
+    // entire frame, which also runs the component's action handlers.
+    let newSegment = () => {};
+    if (mode === "auto" || mode === "step") {
+      let start = performance.now(), offset = 0, rate = 1, paused = false, ready = false;
+      const expose = () => {
+        if (local && !ready) { ready=true; tell("studio-clock-ready"); }
+      };
+      const elapsed = () => offset + (paused ? 0 : (performance.now()-start)*rate/1000);
+      window.studioClock = Object.freeze({
+        now() { expose(); return elapsed(); },
+        get paused() { return paused; },
+        get rate() { return rate; },
+      });
+      const motions = () => [...document.querySelectorAll("[data-studio-motion]")].flatMap(n => n.getAnimations());
+      function sync(reset) {
+        if (!local) return;
+        for (const animation of motions()) {
+          expose();
+          if (reset) animation.currentTime = 0;
+          animation.playbackRate = rate;
+          if (paused) animation.pause();
+          else if (reset || animation.playState === "paused") animation.play();
+        }
+      }
+      if (local) {
+        // Some WebView2 versions create CSS animations on first layout.
+        addEventListener("DOMContentLoaded", () => requestAnimationFrame(() => sync(false)), {once:true});
+        addEventListener("animationstart", e => {
+          if (e.target?.hasAttribute?.("data-studio-motion")) sync(false);
+        }, true);
+      }
+      newSegment = () => {
+        offset = 0;
+        start = performance.now();
+        if (local) queueMicrotask(() => sync(true));
+      };
+      addEventListener("message", e => {
+        if (!local || e.source !== parent || e.data?.type !== "studio-clock") return;
+        const {reset, speed, pause} = e.data;
+        offset = reset ? 0 : elapsed();
+        start = performance.now();
+        paused = !!pause;
+        if ([0.5,1,1.5,2].includes(speed)) rate = speed;
+        sync(reset);
+        dispatchEvent(new CustomEvent("studio-playback", {detail:{reset:!!reset,paused,rate}}));
+      });
+    }
+    window.studioSaveState = value => {
+      if (!remember) return false;
+      try {
+        const state = JSON.stringify(value);
+        if (!state || state.length > 16384) return false;
+        tell("studio-state", state);
+        return true;
+      } catch { return false; }
+    };
+    const take = window.studioTakeControl = () => {
+      if (claimed || (mode !== "interactive" && mode !== "hybrid")) return;
+      claimed = true;
+      tell("studio-manual");
+      intro.abort();
+    };
+    if (mode === "interactive" || mode === "hybrid") {
+      let start;
+      const transport = e => e.target?.closest?.("[data-studio-transport]");
+      for (const name of ["input","change","click","submit"]) {
+        addEventListener(name, e => {
+          if (e.isTrusted && !transport(e) && (name !== "click" || ![document.body,document.documentElement].includes(e.target))) take();
+        }, true);
+      }
+      addEventListener("pointerdown", e => {
+        if (e.isTrusted && e.button === 0 && !transport(e)) start = [e.pointerId, e.clientX, e.clientY];
+      }, true);
+      addEventListener("pointermove", e => {
+        if (e.isTrusted && start && e.pointerId === start[0] && e.buttons &&
+            Math.hypot(e.clientX-start[1],e.clientY-start[2]) >= 3) take();
+      }, true);
+      for (const name of ["pointerup","pointercancel"]) addEventListener(name, () => {start = null;}, true);
+      addEventListener("wheel", e => {
+        // Wait until even late-registered scene handlers have handled zoom.
+        if (e.isTrusted && !transport(e)) setTimeout(() => {
+          if (e.defaultPrevented) take();
+        },0);
+      }, {capture:true, passive:true});
+    }
+    addEventListener("message", e => {
+      if (e.source !== parent || e.data?.type !== "studio-action" || claimed || mode === "interactive") return;
+      if (mode === "auto" && !e.data.entry) return;
+      if (mode === "hybrid") intro.abort();
+      newSegment();
+      dispatchEvent(new CustomEvent("studio-action", {detail:e.data.action}));
+    });
+  }
+  // The pointer-transparent frame stays inert. Only these native buttons,
+  // mounted after the scene confirms a clock, intercept a presentation click.
+  function localControls(frame, preset) {
+    const bar = document.createElement("div");
+    bar.className = "component-transport";
+    bar.setAttribute("role","group");
+    bar.setAttribute("aria-label",frame.title + " 局部播放");
+    let paused = false, speed = 1, toggle, rate;
+    function update(reset = false) {
+      if (toggle) toggle.textContent = paused ? "继续" : "暂停";
+      if (rate) rate.textContent = speed + "×";
+      frame.contentWindow?.postMessage({type:"studio-clock", pause:paused, speed, reset}, "*");
+      frame.dispatchEvent(new CustomEvent("studio-local-playback", {bubbles:true}));
+    }
+    function button(label, action) {
+      const b = document.createElement("button");
+      b.type="button"; b.textContent=label;
+      b.addEventListener("click", e => {
+        e.stopPropagation();
+        action();
+        if (e.detail) b.blur();
+      });
+      bar.append(b);
+      return b;
+    }
+    if (preset !== "replay") toggle = button("暂停", () => {paused=!paused;update();});
+    if (preset !== "pause") button("重播", () => {paused=false;update(true);});
+    if (preset === "full") {
+      rate = button("1×", () => {speed=speed===2 ? 0.5 : speed+0.5;update();});
+      rate.title = "切换播放速度";
+    }
+    frame.after(bar);
+    return bar;
+  }
+  window.addEventListener("message", e => {
+    if (e.data?.type !== "studio-clock-ready") return;
+    const frame = [...document.querySelectorAll("iframe.component-frame")].find(f => f.contentWindow === e.source);
+    const state = channels.get(frame);
+    if (state?.local && !state.bar) state.bar = localControls(frame, state.local);
+  });
+  function create(obj, live, wheelNavigation = false, editing = false, resume = null) {
     if (!live) {
       const card = document.createElement("div");
       card.className = "component-card";
@@ -180,6 +344,12 @@ const StudioComponent = (() => {
     const frame = document.createElement("iframe");
     frame.className = "component-frame";
     frame.title = obj.name;
+    const mode = obj.playbackMode || "legacy";
+    if (mode === "auto" || mode === "step") {
+      frame.style.pointerEvents = "none";
+      frame.tabIndex = -1;
+      frame.inert = true;
+    }
     frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
     const params = JSON.stringify(obj.parameters || {}).replaceAll(
@@ -188,21 +358,29 @@ const StudioComponent = (() => {
     );
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+    const manualWheel = mode === "interactive" || mode === "hybrid";
     const wheelBridge = wheelNavigation
       ? frameNavigation + slideWheelDelta.toString() +
         ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
-        "const delta=slideWheelDelta(event);if(!delta)return;event.preventDefault();" +
-        "parent.postMessage({type:'studio-wheel',delta},'*');" +
+        "const delta=slideWheelDelta(event);if(!delta)return;" +
+        (manualWheel
+          ? "setTimeout(()=>{if(!event.defaultPrevented)parent.postMessage({type:'studio-wheel',delta},'*')},0);"
+          : "event.preventDefault();parent.postMessage({type:'studio-wheel',delta},'*');") +
         "},{passive:false}),{once:true});" +
         "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});"
       : "";
+    const local = (mode === "step" || mode === "auto") && obj.localPlayback;
+    const config = [mode, resume?.value ?? null, !!obj.rememberState &&
+      (mode === "interactive" || mode === "hybrid"), !resume?.manual, !!local];
+    const setup = ";(" + playbackBridge.toString() + ")(..." +
+      JSON.stringify(config).replaceAll("<", "\\u003c") + ");";
     const bridge =
       "window.studioFormula=" + officeFormula.toString() +
       ";addEventListener('DOMContentLoaded',()=>{for(const block of document.querySelectorAll('script[type=\"application/omml+xml\"]')){" +
       "const math=window.studioFormula(block.textContent.trim());if(math)block.replaceWith(math)}});" +
       "window.studioParams=" +
       params +
-      ";addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='studio-action')dispatchEvent(new CustomEvent('studio-action',{detail:e.data.action}))});" +
+      setup +
       wheelBridge + (editing ? ";("+editorZoomEvents.toString()+")();("+editorFrameEvents.toString()+")();" : "");
     frame.srcdoc =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +
@@ -211,20 +389,29 @@ const StudioComponent = (() => {
       bridge +
       "<\/script>" +
       obj.html;
-    const state = { ready: false, pending: [] };
+    const state = { ready: false, pending: [], mode, manual:!!resume?.manual, local };
     channels.set(frame, state);
     frame.addEventListener("load", () => {
       state.ready = true;
+      if (mode === "auto" && obj.entryAction)
+        frame.contentWindow?.postMessage({type:"studio-action", action:obj.entryAction, entry:true}, "*");
       for (const action of state.pending.splice(0)) send(frame, action);
     });
     return frame;
   }
   function send(frame, action) {
     const state = channels.get(frame);
-    if (!state) return;
+    if (!state || state.manual || state.mode === "interactive" || state.mode === "auto") return;
     if (!state.ready) state.pending.push(action);
     else
       frame.contentWindow?.postMessage({ type: "studio-action", action }, "*");
   }
-  return { create, send, webPage, officeFormula };
+  function takeControl(frame) {
+    const state = channels.get(frame);
+    if (!state || !["interactive","hybrid"].includes(state.mode)) return false;
+    state.manual = true;
+    state.pending.length = 0;
+    return true;
+  }
+  return { create, send, takeControl, webPage, officeFormula };
 })();

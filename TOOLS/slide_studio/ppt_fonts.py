@@ -12,6 +12,12 @@ def font_css(deck=None):
         families = set()
         for slide in deck["slides"].values():
             for obj in slide["elements"].values():
+                if obj.get("richText") and (obj.get("richChanged") or not obj.get("asset")):
+                    for p in obj["richText"]["paragraphs"]:
+                        for r in p["runs"]:
+                            font=r.get("font") or obj.get("font","")
+                            if r["kind"]=="text" and font not in {"","system-ui","sans-serif","serif","monospace"}:
+                                families.add("Noto Serif SC" if any(x in font.lower() for x in ("宋","仿宋","serif","simsun","fangsong","times","cambria","楷","kaiti")) else "Noto Sans SC")
                 if not obj.get("text") or obj.get("type") not in {"text","rect","ellipse","arrow","table","chart"}:
                     continue
                 if obj.get("asset") and obj.get("original") and all(obj.get(k)==v for k,v in obj["original"].items()):

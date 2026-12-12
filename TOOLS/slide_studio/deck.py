@@ -8,9 +8,11 @@ import re
 import uuid
 from motion import CATALOG
 from equations import normalize
+import richtext
 from pptx_motion import valid_motion
 
 FORMAT = "classpage/1"
+PLAYBACK_MODES = ("auto", "step", "interactive", "hybrid")
 DEFAULT_PAPER = "#FFFFFF"
 TYPES = {
     "ink",
@@ -154,7 +156,7 @@ def validate(deck):
         check(number(slide.get("transitionDuration", 0.3), 0, 20), "无效切换时长")
         items = ordered(slide, "elements")
         check(len(items) <= 5000, "页面对象过多")
-        for obj in items.values():
+        for object_id, obj in items.items():
             if obj.get("type") == "ink":
                 ink = obj.get("ink")
                 check(isinstance(ink, dict), "笔迹数据无效")
@@ -174,6 +176,14 @@ def validate(deck):
                     check(number(mask.get("width"), 0.01, 1e5) and isinstance(matrix, list) and len(matrix) == 6
                           and all(number(n, -1e14, 1e14) for n in matrix), "笔迹擦除变换无效")
             if obj.get("type") == "component":
+                if "playbackMode" in obj:
+                    check(obj["playbackMode"] in PLAYBACK_MODES,
+                          "组件 playbackMode 应为 auto、step、interactive 或 hybrid")
+                check(type(obj.get("rememberState", False)) is bool,
+                      "组件 rememberState 必须为布尔值")
+                if "localPlayback" in obj:
+                    check(obj["localPlayback"] in ("pause", "replay", "basic", "full"),
+                          "局部播放控件应为 pause、replay、basic 或 full")
                 check(string(obj.get("html"), 2_000_000), "互动组件需要 HTML 源码")
                 params, actions = obj.get("parameters", {}), obj.get("actions", [])
                 check(isinstance(params, dict) and len(params) <= 128 and all(
@@ -181,17 +191,20 @@ def validate(deck):
                     for k, v in params.items()), "无效组件参数")
                 check(isinstance(actions, list) and len(actions) <= 128 and
                       all(string(a, 80) and a for a in actions) and len(actions) == len(set(actions)), "无效组件动作")
+                if "entryAction" in obj:
+                    check(obj["entryAction"] in actions, "进入时动作必须在组件 actions 中声明")
             check(
                 obj["type"] in TYPES
                 and string(obj["name"], 500)
                 and string(obj["text"]),
                 "无效对象",
             )
-            check(
-                all(number(obj[k], -100000, 100000) for k in ("x", "y", "rotation"))
-                and all(number(obj[k], 0.01, 100000) for k in ("w", "h", "size")),
-                "对象尺寸无效",
-            )
+            for field in ("x", "y", "rotation", "w", "h", "size"):
+                low = -100000 if field in ("x", "y", "rotation") else 0.01
+                if not number(obj.get(field), low, 100000):
+                    raise ValueError(
+                        f"对象尺寸无效：页「{slide['title'][:60]}」对象 {object_id} 的 {field} "
+                        f"必须是 {low} 到 100000 之间的数字。组件和形状的 size 也须为正数。")
             check(obj["fill"] == "transparent" or color(obj["fill"]), "无效填充")
             check(
                 color(obj["color"])
@@ -200,6 +213,9 @@ def validate(deck):
                 "无效文字样式",
             )
             check(string(obj.get("font", ""), 150), "无效字体")
+            if "richText" in obj:
+                check(obj["type"] in ("text","formula"),"只有文本框和公式支持 richText")
+                richtext.validate(obj["richText"])
         steps = slide["steps"]
         check(isinstance(steps, list) and len(steps) <= 10000, "动画序列无效")
         for step in steps:
@@ -295,7 +311,8 @@ def apply_edits(current, base, edits, *, authored=False):
             "无效编辑路径",
         )
         a, b = draft, prior
-        for key in path[:-1]:
+        part = (len(path)==6 and path[0]=="slides" and path[2]=="elements" and path[4]=="richText")
+        for key in path[:4] if part else path[:-1]:
             if (
                 not isinstance(a, dict)
                 or key not in a
@@ -306,6 +323,14 @@ def apply_edits(current, base, edits, *, authored=False):
             a, b = a[key], b[key]
         key = path[-1]
         check(isinstance(a, dict) and isinstance(b, dict), "请整体替换有序列表")
+        if part:
+            check(not op.get("remove"),"请修改富文本结构来删除片段")
+            richtext.edit_part(a,b,key,op.get("value"),Conflict)
+            continue
+        if len(path)==5 and key in ("text","omml","richText") and a.get("richText")!=b.get("richText"):
+            raise Conflict("文本框内容或样式已更新，请刷新后重试")
+        if len(path)==5 and key=="richText" and any(a.get(k)!=b.get(k) for k in ("text","omml","type")):
+            raise Conflict("文本框原文已更新，请刷新后重试")
         if a.get(key, MISSING) != b.get(key, MISSING):
             raise Conflict("属性已由其他操作者修改：" + "/".join(path))
         if op.get("remove") is True:

@@ -15,7 +15,7 @@
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
-    "README.md": "7ef28830ace16c1158cbe5e698a70d14cf2ee59f643380350c25ed52daa9429e",
+    "README.md": "b8d87edb21f7ce1efff722bce75bbcc5d887764cf2b0ffe3176b1a53930b3702",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
     "server.py": "b119e4010500de5213ca54946b0a7720f77ae7febf7bbaabf44f242dcd972230",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
@@ -56,11 +56,12 @@
     "SKILLS/textbook-import/references/FORMAT.md": "b60e70b1252cdb10e955d34b1e248ade640609e5b8e5b7a82fa784a9c9f136f0",
     "SKILLS/instructional-video-import/agents/openai.yaml": "3c9b0ce7e94ef4e805fdc73a6c10e8e4acd3d7479f5e45e8c37cc21f32ef838e",
     "SKILLS/instructional-video-import/SKILL.md": "744742f6bcfa9ea8a1e209a24c2c9a62a41a7feadff49ab59dca13f1e83910d9",
-    "SKILLS/instructional-video-import/scripts/video_import.py": "9c56fe5f41e0178c688a5de9d35ed7dab397f338db9d9644cd8bde84b2c97a2d"
+    "SKILLS/instructional-video-import/scripts/video_import.py": "9c56fe5f41e0178c688a5de9d35ed7dab397f338db9d9644cd8bde84b2c97a2d",
+    "SKILLS/keye-physics-demonstrations/SKILL.md": "189caadb4b87775d29ff8035fb6bc204e02bf3a9c9f1b50169780a899536d9cd"
   },
   "bundle_version": "0.19.3",
   "tool_manifests": {
-    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "9e0e433d8191acb42812f06fdd5eb52749f2a7e8a1b612306951551c42b0fa8d",
+    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "0a620a88d76a94fe8525066b7a475b7da645479fac93856476d5ea257d8e39e6",
     "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "9775eb99c9fd43ac0b0d1cfb97aa7f2c23a374960aa00ce84c82d6ef1df441bb"
   },
   "version": "0.19.0"

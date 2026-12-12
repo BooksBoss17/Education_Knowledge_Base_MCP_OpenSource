@@ -1,7 +1,7 @@
 // Split only the visual surface. The editable object and its source coordinates stay intact.
 function studioParagraphLayers(face, object) {
   if (face._paragraphLayers) return face._paragraphLayers;
-  const native=face.querySelectorAll(":scope > .ppt-text > .ppt-paragraph, :scope > .ppt-paragraph");
+  const native=face.querySelectorAll(":scope > .ppt-text > .ppt-paragraph, :scope > .ppt-paragraph, :scope > .rt-body .rt-paragraph");
   if(native.length)return [...native];
   const image=face.firstElementChild, boxes=object.pptUnits?.paragraph;
   if(image?.tagName!=="IMG" || !Array.isArray(boxes) || boxes.length>500 ||
@@ -59,7 +59,11 @@ function studioTextMotion(face, object, step, spec, frames, finished) {
   const image = face.firstElementChild;
   const locked = image?.tagName === "IMG" && object.original;
   const boxes = object.pptUnits?.[step.unit];
-  if (locked) {
+  if (image?.classList.contains("rt-body")) {
+    const clone=image.cloneNode(true);
+    content.append(clone);
+    fragments.push(...StudioRichText.splitForMotion(clone,step.unit));
+  } else if (locked) {
     // Animate crops of WPS's typeset glyphs. Browser font metrics cannot move them to a new line.
     if (!Array.isArray(boxes) || !boxes.length || boxes.length > 500) return null;
     const holes=[];

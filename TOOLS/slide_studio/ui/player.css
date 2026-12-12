@@ -76,6 +76,17 @@ body {
 }
 .ppt-text { overflow: visible; }
 .ppt-paragraph { transform-box: fill-box; transform-origin: center; }
+.visual.rt-host { position:relative; overflow:visible; }
+.rt-body { position:absolute; top:0; left:0; width:100%; transform-origin:top left; overflow-wrap:anywhere; }
+.rt-ink { display:flex; flex-direction:column; justify-content:space-between; }
+.rt-ink:has(> :only-child) { justify-content:center; }
+.rt-grid { display:grid; width:100%; height:100%; }
+.rt-cell { position:relative; border:1px solid; }
+.rt-cell-content { position:absolute; width:100%; transform-origin:0 0; }
+.rt-paragraph { display:block; min-width:0; font-weight:400; }
+.rt-math { display:inline-block; line-height:1; white-space:nowrap; vertical-align:baseline; }
+.rt-math math { font-family:"Cambria Math","STIX Two Math",serif; math-style:normal; }
+.rt-math mtext { white-space:pre; }
 .visual table {
   border-collapse: collapse;
   width: 100%;
@@ -349,6 +360,33 @@ body {
   height: 100%;
   border: 0;
 }
+.visual:has(> .component-transport) { position: relative; }
+.component-transport {
+  position:absolute;
+  right:8px;
+  bottom:8px;
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:3px;
+  max-width:calc(100% - 16px);
+  pointer-events:none;
+}
+.component-transport > button {
+  pointer-events:auto;
+  background:#102c3cf0;
+  color:#fff;
+  border:1px solid #ffffff50;
+  border-radius:7px;
+  font:600 15px/1.2 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  min-width:52px;
+  padding:7px 9px;
+  cursor:pointer;
+}
+.component-transport > button:is(:hover,:focus-visible) { background:#096c6a; }
+.component-transport > button:focus-visible { outline:3px solid #ffc765; }
+.capturing-slide .component-transport { display:none; }
 
 .transition-underlay {
   position: absolute;
@@ -413,6 +451,7 @@ body {
 [data-geometry="left-arrow"] { clip-path: polygon(0 50%,28% 0,28% 28%,100% 28%,100% 72%,28% 72%,28% 100%); }
 [data-geometry="double-arrow"] { clip-path: polygon(0 50%,23% 0,23% 28%,77% 28%,77% 0,100% 50%,77% 100%,77% 72%,23% 72%,23% 100%); }
 .visual math { math-style: normal; }
+.rt-mixed .rt-math math { math-style:compact; }
 .web-page-frame { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%;
   border: 0; transform-origin: top left; background: white; }
 .web-page-frame[inert] { pointer-events: none; }

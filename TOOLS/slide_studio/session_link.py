@@ -5,10 +5,11 @@ import math
 import os
 import re
 import secrets
+import stat
 import time
 
 from deck import Conflict, check, uid
-from authoring import brief, check_reply_scope, scope_of
+from authoring import DECISION, brief, check_reply_scope, scope_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_links(
@@ -271,6 +272,41 @@ def touch(db, link):
     db.execute("UPDATE session_links SET version=version+1 WHERE id=?", (link,))
 
 
+MAX_EDIT_BYTES = 16 * 1024 * 1024
+
+
+def _draft_path(store, feedback_id):
+    # Never accept a path from the client. The directory belongs to this
+    # library, and the random file name belongs to one authorised message.
+    check(re.fullmatch("[a-f0-9]{32}", feedback_id), "留言标识无效")
+    root = store.path.parent.resolve()
+    folder = root / "session-drafts"
+    if folder.is_symlink() or (hasattr(folder, "is_junction") and folder.is_junction()):
+        raise ValueError("草稿目录不能是链接")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    check(folder.resolve() == folder, "无效草稿目录")
+    return folder / (feedback_id + ".json")
+
+
+def _read_draft(path, expected):
+    check(path.is_file() and not path.is_symlink() and path.resolve() == path, "请先写入本条留言的专用草稿")
+    meta = path.lstat()
+    check(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1 and meta.st_size <= MAX_EDIT_BYTES,
+          "草稿需要普通文件，最多 16 MiB")
+    with path.open("rb") as f:
+        opened = os.fstat(f.fileno())
+        check(os.path.samestat(meta, opened) and opened.st_nlink == 1, "草稿在读取前发生变化")
+        data = f.read(MAX_EDIT_BYTES + 1)
+    check(len(data)<=MAX_EDIT_BYTES and hashlib.sha256(data).hexdigest()==expected, "草稿摘要不匹配，请重新核对最终文件")
+    try:
+        value = json.loads(data.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        raise ValueError("草稿应为 UTF-8 JSON edits 数组") from None
+    check(isinstance(value,list) and value and all(isinstance(op,dict) for op in value),
+          "草稿只包含非空 edits 数组，不要包 command 或整份回复")
+    return value
+
+
 def receive(store, credential, timeout=20, stop=None):
     check(type(timeout) is int and 0<=timeout<=45, "等待时长须为 0–45 秒")
     deadline=time.monotonic()+timeout
@@ -295,20 +331,35 @@ def receive(store, credential, timeout=20, stop=None):
                 page = doc["slides"][ctx["slide"]]
                 ids = ctx["selection"] or ([] if ctx["region"] is not None else page["order"])
                 summary = []
+                from richtext import GUIDE, summary as rich_summary
                 for i in ids[:64]:
                     obj = page["elements"][i]
-                    data = {k:obj[k] for k in ("name","type","x","y","w","h") if k in obj}
+                    data = {k:obj[k] for k in ("name","type","x","y","w","h","playbackMode","localPlayback","rememberState") if k in obj}
                     summary.append({"id":i,**data,"text":obj.get("text","")[:2000]})
+                    if "richText" in obj:
+                        summary[-1]["richText"]=rich_summary(obj["richText"],8000 if ctx["selection"] else 2400)
                 authoring = {}
+                if any("richText" in item for item in summary):
+                    authoring["richTextEditing"]=GUIDE
                 scope = scope_of(ctx)
                 if scope != "page":
                     authoring["authoring"] = brief(doc, scope, adaptive=ctx.get("adaptive", False))
+                else:
+                    authoring["componentGuidance"] = DECISION
                 if scope == "deck":
                     authoring["pages"] = [{"id":i,"title":doc["slides"][i]["title"]} for i in doc["order"]]
-                return {**authoring,"status":"message","feedbackId":m["id"],"link":binding["id"],"deck":binding["deck"],
+                try:
+                    local = {"localDraft":{"path":str(_draft_path(store,m["id"])),
+                            "usage":"本地长内容可把 edits 数组原样写入此临时 JSON，提交文件字节的 draft_sha256 代替 edits。不要写入凭据。成功后会清理草稿。"}}
+                except (OSError, ValueError):
+                    local = {}  # Read-only clients can still submit inline edits.
+                return {"status":"message","feedbackId":m["id"],"message":m["message"],
+                        "next":"先调用 studio_session_ack，feedback_id 取本条 feedbackId。确认后只在此绑定内处理，用 studio_session_reply 一次提交 edits 和简短回复。不要另建文稿。",
+                        **local,
+                        "link":binding["id"],"deck":binding["deck"],
                         "title":doc["title"],"revision":m["base"],"pageTitle":page["title"],
                         "canvas":[doc["width"],doc["height"]],"context":ctx,"objects":summary,
-                        "objectCount":len(ids),"message":m["message"],"redelivery":m["state"]!="queued"}
+                        "objectCount":len(ids),"redelivery":m["state"]!="queued",**authoring}
         remaining = deadline-time.monotonic()
         if remaining<=0: return {"status":"timeout"}
         interval=min(.25,remaining)
@@ -328,11 +379,16 @@ def ack(store, credential, feedback_id):
         return {"feedbackId":feedback_id,"state":"received" if m["state"]=="offered" else m["state"]}
 
 
-def reply(store, credential, feedback_id, reply, outcome="resolved", edits=None, base=None):
+def reply(store, credential, feedback_id, reply, outcome="resolved", edits=None, base=None, draft_sha256=None):
     check(isinstance(reply,str) and 0<len(reply.strip())<=16000 and outcome in {"resolved","needs_input"}, "回复或结果无效")
+    if draft_sha256 is not None:
+        check(edits is None and isinstance(draft_sha256,str) and
+              re.fullmatch("[a-fA-F0-9]{64}",draft_sha256) and outcome=="resolved",
+              "长内容只传 draft_sha256，不同时传 edits")
+        draft_sha256=draft_sha256.lower()
     if edits is None: edits=[]
     check(isinstance(edits,list) and (not edits or outcome=="resolved"), "编辑与回复状态不匹配")
-    signature=digest(packed([reply,outcome,edits,base]))
+    signature=digest(packed([reply,outcome,edits if not draft_sha256 else {"draft":draft_sha256},base]))
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         b=authorize(db,credential)
@@ -342,14 +398,27 @@ def reply(store, credential, feedback_id, reply, outcome="resolved", edits=None,
             if m["reply_hash"]!=signature: raise Conflict("此留言已经以另一回执完成")
             return json.loads(m["result"])
         check(m["state"] in {"offered","received"}, "请先领取该留言")
+        if draft_sha256:
+            path=_draft_path(store,m["id"])
+            edits=_read_draft(path,draft_sha256)
         check_reply_scope(json.loads(m["context"]), edits)
         revision=db.execute("SELECT revision FROM decks WHERE id=?", (b["deck"],)).fetchone()[0]
         if edits:
             cmd=dict(op="edit",actor=b["label"] or b["host"],base=m["base"] if base is None else base,
                      request="bound-"+feedback_id,edits=edits)
-            revision=store.transact(b["deck"],cmd,connection=db,authored=True)["revision"]
+            change=store.transact(b["deck"],cmd,connection=db,authored=True)
+            revision=change["revision"]
         result={"feedbackId":feedback_id,"state":outcome,"revision":revision}
+        if edits and change.get("animationReview"):
+            result["animationReview"]=change["animationReview"]
         db.execute("UPDATE session_messages SET state=?,reply=?,reply_hash=?,result=? WHERE id=?",
                    (outcome,reply,signature,packed(result),feedback_id))
         touch(db,b["id"])
-        return result
+    if draft_sha256:
+        # Only consume this accepted temporary payload after commit.
+        try:
+            _read_draft(path,draft_sha256)
+            path.unlink()
+        except (OSError, ValueError):
+            pass
+    return result

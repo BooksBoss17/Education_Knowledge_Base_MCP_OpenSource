@@ -23,6 +23,80 @@ SYSTEM = (
 )
 
 
+_LOCAL_LAYOUT=("original","pptText","pptUnits","pptLines","omml")
+
+
+def _text_nodes(doc):
+    """Only metadata on the same stable paragraph, run or cell belongs to a returned edit."""
+    yield ("box",None),doc
+    for p in doc.get("paragraphs",[]):
+        if not isinstance(p,dict):
+            continue
+        yield ("paragraph",p.get("id")),p
+        for r in p.get("runs",[]):
+            if isinstance(r,dict):
+                yield (r.get("kind"),r.get("id")),r
+    if isinstance(doc.get("grid"),dict):
+        for i,c in enumerate(doc["grid"].get("cells",[])):
+            if isinstance(c,dict):
+                yield ("cell",i),c
+
+
+def _model_page(page):
+    """Leave the WPS appearance, duplicate equation and inert style XML on the host."""
+    import copy
+    elements=page["elements"].copy()
+    for key,obj in elements.items():
+        if not obj.get("richText"):
+            continue
+        item={k:v for k,v in obj.items() if k not in _LOCAL_LAYOUT}
+        item["richText"]=doc=copy.deepcopy(obj["richText"])
+        for _,node in _text_nodes(doc):
+            node.pop("office",None)
+        elements[key]=item
+    return {**page,"elements":elements}
+
+
+def _model_deck(deck):
+    return {**deck,"slides":{i:_model_page(p) for i,p in deck["slides"].items()}}
+
+
+def _restore_layout(deck,edits):
+    """A model can return a whole page. Reattach only local hints from the request revision."""
+    def restore(before,after,path):
+        if not isinstance(before,dict) or not isinstance(after,dict):
+            return
+        if len(path)==4 and "richText" in before and "richText" in after:
+            if before.get("asset")==after.get("asset"):
+                for k in _LOCAL_LAYOUT:
+                    if k in before:
+                        after.setdefault(k,before[k])
+            restore(before["richText"],after["richText"],[*path,"richText"])
+        elif len(path)==5 and path[4]=="richText":
+            from richtext import validate
+            validate(after)
+            saved={k:node["office"] for k,node in _text_nodes(before) if "office" in node}
+            for k,node in _text_nodes(after):
+                if k in saved:
+                    node["office"]=saved[k]
+        elif len(path)<4:
+            for k,v in after.items():
+                if k in before and (len(path)!=2 or k=="elements"):
+                    restore(before[k],v,[*path,k])
+    for edit in edits:
+        path=edit.get("path",[])
+        if (not isinstance(path,list) or not path or path[0]!="slides" or len(path)>5 or
+                (len(path)>2 and path[2]!="elements") or not isinstance(edit.get("value"),dict)):
+            continue
+        old=deck
+        for key in path:
+            if not isinstance(old,dict) or not isinstance(key,str):
+                break
+            old=old.get(key)
+        else:
+            restore(old,edit["value"],path)
+
+
 def visual_parts(store, page, context):
     ids = list(context.get("imageAttachments", []))
     if not context.get("region") or context.get("selection"):
@@ -56,20 +130,21 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
     content = {"context": public_context, "canvas": canvas(deck), "instruction": feedback["message"]}
     adaptive = ctx.get("adaptive", False)
     system = SYSTEM + "\n" + instructions(scope, adaptive=adaptive)
+    system += "\n富文本框只提供各片段的原生 OMML，导入排版由可页保管。优先按片段路径局部修改，不要重建整框。"
     if ctx.get("selection"):
         system += "\ncontext.selection 是 context.slide 上选中的图层 ID。优先用这些 ID 定位修改目标。"
     if adaptive:
-        content["page"] = page
+        content["page"] = _model_page(page)
         content["pages"] = [{"id": pid, "title": deck["slides"][pid]["title"]} for pid in deck["order"]]
     elif scope == "deck":
-        content["deck"] = deck
+        content["deck"] = _model_deck(deck)
     elif not (ctx.get("region") is not None and not ctx.get("selection")):
-        content["page"] = page
+        content["page"] = _model_page(page)
     if scope == "deck":
         system += "\nFor a new page add ['slides', newId] and update ['order'] in the same response."
     if scope in {"deck", "scene"}:
         guide = brief(deck, scope, adaptive=adaptive)
-        content["examples"] = {k: guide[k] for k in ("slideExample", "componentExample", "stepExample", "formulaExample")}
+        content["examples"] = {k: guide[k] for k in ("slideExample", "componentExample", "modeExamples", "stepExampleAppliesTo", "stepExample", "formulaExample")}
     system += "\nThis API call has no browser tools. Only report verification you actually performed."
     initial_system = system
     if adaptive:
@@ -98,6 +173,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
     def submit(edits, reply):
         if identity and not model_profiles.is_verified(store,identity):
             raise ValueError("配置已变更，原模型结果未写入")
+        _restore_layout(deck,edits)
         return store.transact(key, dict(op="edit" if edits else "clarify", actor="agent", request=uid(),
                               base=base, edits=edits, feedbackId=feedback["id"], reply=reply), authored=True)
 
@@ -123,7 +199,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             if page_only and data.get("needsDeck") is True:
                 page_only = False
                 del content["page"], content["pages"]
-                content["deck"] = deck
+                content["deck"] = _model_deck(deck)
                 expanded = json.dumps(content, ensure_ascii=False)
                 payload["messages"][0]["content"] = system
                 user = payload["messages"][1]
