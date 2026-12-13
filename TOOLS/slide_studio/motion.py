@@ -35,6 +35,16 @@ def playback_catalog(deck):
 def player_script(deck=None):
     catalog = json.dumps(CATALOG if deck is None else playback_catalog(deck), ensure_ascii=True, separators=(",", ":"))
     scripts = [(UI / name).read_text("utf8") for name in ("motion.js", "morph.js", "component.js", "rich-text.js", "text-motion.js", "ink.js", "presenter-tools.js", "boards.js", "player.js")]
+    if deck is None or deck.get("pptFonts"):
+        folder=UI/"vendor"/"mtx-decompressor"
+        library=(folder/"index.mjs").read_text("utf8")
+        source=json.loads((folder/"provenance.json").read_text("utf8"))["source"]
+        notice="// mtx-decompressor · MPL-2.0 · Source "+source+"\n"
+        notice+="\n".join("// "+line for line in (folder/"LICENSE").read_text("utf8").splitlines())
+        code=json.dumps(notice+"\n"+library,ensure_ascii=True).replace("<","\\u003c")
+        scripts.insert(0,(UI/"ppt-fonts.js").read_text("utf8").replace("__MTX_CODE__",code))
+    if deck is None or deck.get("format") == "classpage/2":
+        scripts[:0] = [(UI / name).read_text("utf8") for name in ("library-inflate.js", "component-resources.js")]
     return "\n".join([f"const StudioCatalog = {catalog};", *scripts])
 
 

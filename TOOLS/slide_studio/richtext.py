@@ -393,3 +393,4 @@ def sync(obj,old,authored=False):
         # The original WPS bounds now describe obsolete glyphs. Live paragraphs are remeasured.
         for key in ("pptText","pptUnits","pptLines"):
             obj.pop(key,None)
+

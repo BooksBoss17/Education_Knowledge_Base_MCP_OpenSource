@@ -7,9 +7,15 @@ const fs = require("node:fs");
 const input = JSON.parse(fs.readFileSync(0, "utf8").replace(/^\uFEFF/,""));
 let transport, end, seq = 0, submitted = false;
 const pending = new Map();
+let startedTurn = null, completed = null;
+function reminder(task) {
+  return "可页有新留言（"+task+"）。请用本聊天已有的凭据调用 studio_session_receive，确认并处理，回复后结束本轮。若已打断，立即结束本轮。";
+}
 function message(line) {
   let m;
   try { m=JSON.parse(line); } catch { return; }
+  if (m.method==="turn/completed" && m.params?.threadId===input.thread && m.params?.turn?.id===input.turn)
+    completed=m.params.turn.status;
   if (!Object.hasOwn(m,"id") || !pending.has(m.id)) return;
   const {resolve,reject} = pending.get(m.id);
   pending.delete(m.id);
@@ -34,7 +40,7 @@ async function connect() {
   } else {
     const args=["app-server","proxy"];
     if(process.env.CLASSPAGE_CODEX_SOCKET)args.push("--sock",process.env.CLASSPAGE_CODEX_SOCKET);
-    const p=spawn(process.platform==="win32"?"codex.exe":"codex",args,{windowsHide:true,stdio:["pipe","pipe","ignore"]});
+    const p=spawn(input.codex || (process.platform==="win32"?"codex.exe":"codex"),args,{windowsHide:true,stdio:["pipe","pipe","ignore"]});
     end=()=>{p.stdin.end();p.kill()};
     p.on("error",closed);p.on("exit",closed);p.stdin.on("error",closed);
     createInterface({input:p.stdout}).on("line",message);
@@ -55,6 +61,35 @@ function hasPairingReceipt(turns) {
   }
   return false;
 }
+function endStatus(status) {
+  if(status==="interrupted")return "interrupted";
+  if(status==="completed" || status==="failed")return "ended";
+  return "";
+}
+async function stopTurn() {
+  if(!input.turn || typeof input.turn!=="string")return "mismatch";
+  const page=()=>rpc("thread/turns/list",{threadId:input.thread,limit:4,sortDirection:"desc",itemsView:"full"});
+  const turns=(await page()).data;
+  const target=turns.find(t=>t.id===input.turn);
+  if(!target)return "mismatch";
+  const users=target.items.filter(i=>i.type==="userMessage");
+  if(users.length!==1 || users[0].content.length!==1 || users[0].content[0].text!==reminder(input.task))return "mismatch";
+  const finished=endStatus(target.status);
+  if(finished)return finished;
+  if(target.status!=="inProgress" || turns[0].id!==input.turn)return "mismatch";
+  // Never fall back to a thread-wide interrupt. An empty RPC response is only
+  // acceptance. A matching terminal event or persisted turn status is required.
+  submitted=true;
+  try { await rpc("turn/interrupt",{threadId:input.thread,turnId:input.turn}); }
+  catch { /* A natural completion may have raced the interrupt. */ }
+  for(let n=0;n<20;n++) {
+    if(endStatus(completed))return endStatus(completed);
+    const actual=(await page()).data.find(t=>t.id===input.turn);
+    if(endStatus(actual?.status))return endStatus(actual.status);
+    await new Promise(resolve=>setTimeout(resolve,170));
+  }
+  return "uncertain";
+}
 async function run() {
   if(input.action!=="reload" && !/^[0-9a-f-]{36}$/i.test(input.thread))return "no_thread";
   await connect();
@@ -70,17 +105,21 @@ async function run() {
     const page=await rpc("thread/turns/list",{threadId:input.thread,limit:12,sortDirection:"desc",itemsView:"full"});
     return hasPairingReceipt(page.data)?"verified":"no_proof";
   }
+  if(!/^[a-f0-9]{32}$/.test(input.task))return "mismatch";
+  if(input.action==="stop")return stopTurn();
   if(input.action!=="notify")throw Error("action");
   if(r.thread.status.type!=="idle")return "busy";
   submitted=true;
-  await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:"可页：你绑定的对话框有一条新留言。请使用本聊天已有的凭据调用 studio_session_receive、确认并处理；如反馈已完成，无需重复编辑。",text_elements:[]}]});
+  const reply=await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:reminder(input.task),text_elements:[]}]});
+  startedTurn=reply?.turn?.id;
+  if(!startedTurn)return "uncertain";
   return "sent";
 }
 let done=false;
 function finish(status) {
   if(done)return;
   done=true;
-  process.stdout.write(JSON.stringify({status})+"\n");
+  process.stdout.write(JSON.stringify({status,turn:startedTurn})+"\n");
   try {end?.()}catch{}
   setTimeout(()=>process.exit(0),20);
 }

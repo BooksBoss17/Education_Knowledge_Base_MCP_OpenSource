@@ -1,10 +1,25 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference='Stop'
+$cancelRequest=Join-Path $Output 'cancel.request'
+function Assert-ConversionActive {
+    if([IO.File]::Exists($cancelRequest)){throw 'Conversion cancelled'}
+}
 $existing=@(Get-Process wps,wpp -ErrorAction SilentlyContinue | ForEach-Object Id)
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class StudioWindow { [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint id); }'
 Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path (Split-Path $env:ST_SCRIPT) 'StudioMatte.cs'))) -ReferencedAssemblies System.Drawing
 $app=$null
 $deck=$null
+$parallelLayers=$env:ST_PPT_MODE -ceq 'parallel'
+function SetLayerBounds($entry,$bounds) {
+    if($bounds.Count -eq 4){
+        $entry.item.asset=$entry.layer
+        $entry.item.ink=@(($bounds[0]*$w/$pw),($bounds[1]*$h/$ph),($bounds[2]*$w/$pw),($bounds[3]*$h/$ph))
+    }
+}
+function CompleteLayer($pending) {
+    $bounds=$pending.task.GetAwaiter().GetResult()
+    SetLayerBounds $pending.entry $bounds
+}
 function ReadNativeLines($shape,$range) {
     if($shape.TextFrame.Orientation -ne 1 -or $shape.Rotation -ne 0 -or $range.Length -gt 16000){return}
     $lineCount=[int]$range.Lines().Count
@@ -91,11 +106,14 @@ function AddLeaves($shape,$ancestors,$layers) {
     }
 }
 try {
+    Assert-ConversionActive
     $app=New-Object -ComObject KWPP.Application
     [uint32]$owner=0
     try {[void][StudioWindow]::GetWindowThreadProcessId([IntPtr]$app.HWND,[ref]$owner)} catch {}
     try {$app.AutomationSecurity=3} catch {}
+    Assert-ConversionActive
     $deck=$app.Presentations.Open($Source,-1,0,0)
+    Assert-ConversionActive
     if ([IO.Path]::GetExtension($Source) -ieq '.ppt') {
         $upgraded=Join-Path $Output 'legacy.pptx'
         try {
@@ -116,6 +134,7 @@ try {
     $pages=@()
     $plan=Join-Path $Output 'groups.json'
     if($upgraded -and (Test-Path -LiteralPath $upgraded) -and $env:ST_PYTHON){
+        Assert-ConversionActive
         # Legacy PPTs use the same text safety checks after WPS's private upgrade.
         & $env:ST_PYTHON -B -X utf8 (Join-Path (Split-Path $env:ST_SCRIPT) 'pptx_media.py') $upgraded $plan
         if($LASTEXITCODE -ne 0){throw 'Could not read converted presentation layout'}
@@ -123,6 +142,7 @@ try {
     $groups=if(Test-Path -LiteralPath $plan){Get-Content -LiteralPath $plan -Encoding UTF8 -Raw | ConvertFrom-Json}
     $pageCount=$deck.Slides.Count
     foreach($slide in $deck.Slides){
+        Assert-ConversionActive
         $n=$slide.SlideIndex
         [Console]::Out.WriteLine("KEYE page $n $pageCount 0 0")
         $ref="page-$n.png"
@@ -131,6 +151,7 @@ try {
         $visible=@()
         $layers=New-Object System.Collections.ArrayList
         for ($idx=1;$idx -le $slide.Shapes.Count;$idx++) {
+            Assert-ConversionActive
             $shape=$slide.Shapes.Item($idx)
             if($shape.Type -eq 6 -and (($groups -and $groups."$n".groups -contains [string]$shape.Id) -or (HasEmbeddedMember $shape))){
                 AddLeaves $shape @() $layers
@@ -138,6 +159,7 @@ try {
         }
         $countLayers=$layers.Count
         foreach($leaf in $layers){
+            Assert-ConversionActive
             $shape=$leaf.shape
             $originalVisibility=[int]$shape.Visible
             $sid=[string]$shape.Id
@@ -236,6 +258,7 @@ try {
         try {$transition=[int]$slide.SlideShowTransition.EntryEffect} catch {}
         $seconds=0.3
         try {if($null -ne $slide.SlideShowTransition.Duration){$seconds=[double]$slide.SlideShowTransition.Duration}} catch {}
+        $pending=$null
         $bg="background-$n.png"
         try {
             foreach($entry in $visible){$entry.shape.Visible=0}
@@ -245,10 +268,12 @@ try {
             $fill=$slide.Background.Fill
             $fill.Visible=-1
             $fill.Solid()
+            $slot=0
             $dark=Join-Path $Output 'matte-black.png'
             $light=Join-Path $Output 'matte-white.png'
             $processed=0
             foreach($entry in $visible){
+                Assert-ConversionActive
                 [Console]::Out.WriteLine("KEYE render $n $pageCount $processed $countLayers")
                 $processed++
                 if ($entry.original -eq 0) {continue}
@@ -266,19 +291,36 @@ try {
                         if(([string]$entry.shape.TextFrame.TextRange.Text).Trim()){$entry.item.Remove('native')}
                     }
                 }
+                if($parallelLayers){
+                    # The producer owns one pair of files while the previous pair is processed.
+                    $dark=Join-Path $Output "matte-black-$slot.png"
+                    $light=Join-Path $Output "matte-white-$slot.png"
+                }
                 $entry.shape.Visible=-1
                 $fill.ForeColor.RGB=0
                 $slide.Export($dark,'PNG',$pw,$ph)
                 $fill.ForeColor.RGB=16777215
                 $slide.Export($light,'PNG',$pw,$ph)
-                $bounds=[StudioMatte]::Save($dark,$light,(Join-Path $Output $entry.layer))
-                if($bounds.Count -eq 4){
-                    $entry.item.asset=$entry.layer
-                    $entry.item.ink=@(($bounds[0]*$w/$pw),($bounds[1]*$h/$ph),($bounds[2]*$w/$pw),($bounds[3]*$h/$ph))
-                }
                 $entry.shape.Visible=0
+                Assert-ConversionActive
+                $dest=Join-Path $Output $entry.layer
+                if($parallelLayers){
+                    if($pending){
+                        try{CompleteLayer $pending}finally{$pending=$null}
+                        Assert-ConversionActive
+                    }
+                    $pending=@{entry=$entry;task=[StudioMatte]::Begin($dark,$light,$dest)}
+                    $slot=1-$slot
+                }else{
+                    SetLayerBounds $entry ([StudioMatte]::Save($dark,$light,$dest))
+                }
             }
-        }finally{foreach($entry in $visible){$entry.shape.Visible=$entry.original}}
+        }finally{
+            # Join before handing the page to Python, even on failure or cancellation.
+            try{if($pending){CompleteLayer $pending}}
+            finally{foreach($entry in $visible){$entry.shape.Visible=$entry.original}}
+        }
+        Assert-ConversionActive
         [Console]::Out.WriteLine("KEYE timing $n $pageCount $countLayers $countLayers")
         $pages+=@{page=$n;reference=$ref;background=$bg;elements=$items;sequence=$seq;transition=$transition;transitionDuration=$seconds}
     }

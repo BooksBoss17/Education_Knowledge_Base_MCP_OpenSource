@@ -1,4 +1,4 @@
-"""Move an imported local presentation to the Windows Recycle Bin."""
+"""Verify originals for locating files. Recycle only confirmed Keye outputs."""
 import ctypes
 import hashlib
 import os
@@ -39,7 +39,23 @@ def verify_source(path, fingerprints):
     raise ValueError("原文件内容已变化，请重新打开并确认：" + str(path))
 
 
+def _check_output_path(path):
+    if (not path.is_absolute() or path.suffix.lower() not in {".htmlppt", ".html"}
+            or path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path):
+        raise ValueError("只能回收可页生成的 HTMLPPT 或 HTML 文件")
+
+
+def verify_output(path, expected, fingerprints):
+    _check_output_path(path)
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != expected or not any(source_fingerprint(path.name, parts) in fingerprints
+                                     for parts in ([digest], [digest, str(path).casefold()])):
+        raise ValueError("生成文件已变化，请重新打开并确认：" + str(path))
+
+
 def recycle_file(path):
+    _check_output_path(path)
     if os.name != "nt":
         raise ValueError("此系统暂不支持移动到回收站")
     if str(path).startswith(("\\\\", "//")) or ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) != 3:
@@ -77,4 +93,4 @@ def recycle_file(path):
         aborted = ctypes.c_int()
         call(22, [ctypes.POINTER(ctypes.c_int)], out(aborted))
         if aborted.value or path.exists():
-            raise OSError("原文件尚未移入系统回收站：" + str(path))
+            raise OSError("生成文件尚未移入系统回收站：" + str(path))

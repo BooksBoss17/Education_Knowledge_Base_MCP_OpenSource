@@ -3,27 +3,32 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import client_runtime
 import subprocess
 import time
 
 from deck import check
 import session_link as link
+import agent_stops
 
 
 def endpoint():
     return link.digest(os.environ.get("CLASSPAGE_CODEX_WS") or os.environ.get("CLASSPAGE_CODEX_SOCKET") or "default-local-codex-proxy")
 
 
-def invoke(mode, thread, proof=None):
-    node = shutil.which("node")
+def invoke(mode, thread, proof=None, *, task=None, turn=None, receipt=None):
+    node = client_runtime.node_path()
     if not node: return "unavailable"
     command = [node, str(Path(__file__).with_name("codex_wake.cjs"))]
     try:
-        res = subprocess.run(command, input=json.dumps({"action":mode,"thread":thread,"proof":proof}),
+        res = subprocess.run(command, input=json.dumps({"action":mode,"thread":thread,"proof":proof,"task":task,
+                                                               "turn":turn,"codex":client_runtime.codex_path()}),
                              capture_output=True,text=True,encoding="utf8",timeout=9,
                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        return json.loads(res.stdout)["status"]
+        result = json.loads(res.stdout)
+        if receipt is not None and isinstance(result.get("turn"), str):
+            receipt["turn"] = result["turn"]
+        return result["status"]
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return "uncertain" if mode=="notify" else "unavailable"
 
@@ -44,6 +49,8 @@ def configure(store, deck, room, link_id, enabled):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         link.require_owner(db,deck,room,link_id)
+        check(not row["wake_endpoint"].startswith("private:"), "专用会话不使用窗口通知")
+        check(not agent_stops.pending(db,link_id), "请先确认原客户端停止")
         db.execute("UPDATE session_links SET wake_endpoint=?,version=version+1 WHERE id=?",
                    (("workbuddy:window" if row["host"]=="WorkBuddy" else endpoint()) if enabled else "",link_id))
     return {"enabled":enabled}
@@ -52,8 +59,10 @@ def window_proofs(store,link_id,first):
     # Chromium can virtualize the old pairing message. Only previously acknowledged
     # notifications for this binding are eligible as replacement window proofs.
     with store.db() as db:
-        rows=db.execute("""SELECT id FROM session_messages WHERE link=? AND wake='sent'
-            AND state IN ('received','resolved','needs_input') ORDER BY rowid DESC LIMIT 4""",(link_id,)).fetchall()
+        rows=db.execute("""SELECT m.id FROM session_messages m WHERE m.link=? AND m.wake='sent'
+            AND (m.state IN ('received','resolved','needs_input') OR (m.state='cancelled' AND EXISTS(
+             SELECT 1 FROM client_stops s WHERE s.link=m.link AND s.task=m.id AND s.phase IN ('interrupted','ended'))))
+            ORDER BY m.rowid DESC LIMIT 4""",(link_id,)).fetchall()
     return ",".join([first]+[link.digest(r["id"]) for r in rows])
 
 def workbuddy(mode, proof, message_id, label=""):
@@ -76,12 +85,46 @@ def workbuddy(mode, proof, message_id, label=""):
         return "uncertain" if mode=="notify" else "unavailable"
 
 
+def stop_workbuddy(store, row):
+    import threading
+    import workbuddy_turn
+    helper = Path(__file__).with_name("WorkBuddyDelivery.exe")
+
+    def request(verify):
+        if not helper.is_file():
+            return "unavailable"
+        with subprocess.Popen([str(helper), "stop", link.digest(row["task"]), row["task"]],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="ascii",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
+            timer = threading.Timer(8, child.kill)
+            timer.daemon = True
+            timer.start()
+            try:
+                child.stdin.write("ready\n")
+                child.stdin.flush()
+                result = child.stdout.readline().strip()
+                if result == "confirm":
+                    state = verify()
+                    if state != "running":
+                        return state
+                    child.stdin.write("stop\n")
+                    child.stdin.flush()
+                    result = child.stdout.readline().strip()
+                return result or "uncertain"
+            finally:
+                timer.cancel()
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+    return workbuddy_turn.stop(store, row, request)
+
+
 def dispatch_one(store):
     now=time.time()
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         item=db.execute("""
-            SELECT m.id,m.link,l.thread,l.host,l.proof_hash,l.label FROM session_messages m JOIN session_links l ON l.id=m.link
+            SELECT m.id,m.link,l.thread,l.host,l.proof_hash,l.label,l.wake_endpoint FROM session_messages m JOIN session_links l ON l.id=m.link
              WHERE l.state='bound' AND (l.wake_endpoint=? OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window')) AND m.state='queued'
                AND m.wake IN ('ready','busy','unavailable') AND m.retry_at<=?
                AND NOT EXISTS (SELECT 1 FROM session_messages prior WHERE prior.link=m.link
@@ -90,15 +133,21 @@ def dispatch_one(store):
         """,(endpoint(),now)).fetchone()
         if not item:return
         db.execute("UPDATE session_messages SET wake='dispatching' WHERE id=?",(item["id"],))
+        agent_stops.bind_turn(db, item)
         link.touch(db,item["link"])
+    receipt = {}
     if item["host"]=="WorkBuddy":
         proof=window_proofs(store,item["link"],item["proof_hash"])
         outcome=workbuddy("notify",proof,item["id"],item["label"])
     else:
-        outcome=invoke("notify",item["thread"])
+        outcome=invoke("notify",item["thread"],task=item["id"],receipt=receipt)
     if outcome=="not_loaded":outcome="unavailable"
     if outcome not in {"sent","busy","unavailable","uncertain"}:outcome="uncertain"
     with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if receipt.get("turn"):
+            db.execute("UPDATE client_turns SET turn=? WHERE task=? AND link=?",
+                       (receipt["turn"],item["id"],item["link"]))
         db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
                    (outcome,now+(5 if item["host"]=="WorkBuddy" else 12 if outcome=="busy" else 40),item["id"]))
         link.touch(db,item["link"])

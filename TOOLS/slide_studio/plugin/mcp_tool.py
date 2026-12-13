@@ -4,17 +4,42 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parent
-SCHEMAS = json.loads((ROOT / "tools.json").read_text("utf8"))
+if __package__:
+    from .kb_schema import tool_list
+else:
+    # Legacy integrations may load the adapter directly by its file path.
+    import runpy
+    tool_list = runpy.run_path(str(ROOT / "kb_schema.py"))["tool_list"]
+
+SCHEMAS = tool_list(json.loads((ROOT / "tools.json").read_text("utf8")))
+batch_slot = threading.BoundedSemaphore(1)
 NAMES = frozenset(tool["name"] for tool in SCHEMAS)
 stopping = ContextVar("studio_receive_stop", default=None)
 
 
 def call(service, name, args):
-    request = json.dumps(dict(name=name, args=args, workspace=str(service.workspace),
-                              roots=[str(p) for p in service.allowed])).encode("utf8")
+    request = dict(name=name, args=args, workspace=str(service.workspace), roots=[str(p) for p in service.allowed])
+    if name != "studio_import" or "paths" not in args:
+        return _execute(request)
+    if not batch_slot.acquire(blocking=False):
+        raise ValueError("本连接已有一批文稿正在处理，请等待完成后再提交")
+    try:
+        with tempfile.TemporaryDirectory(prefix="keye-batch-") as folder:
+            # The cancellation path belongs to the transport, never to a caller.
+            signal = Path(folder) / "cancel.request"
+            return _execute(request, signal)
+    finally:
+        batch_slot.release()
+
+
+def _execute(request, signal=None):
+    if signal is not None:
+        request["cancel"] = str(signal)
+    payload = json.dumps(request).encode("utf8")
     stop = stopping.get()
     with subprocess.Popen(
         [sys.executable, "-I", "-B", "-X", "utf8", str(ROOT / "worker.py")],
@@ -24,14 +49,18 @@ def call(service, name, args):
         try:
             while True:
                 if stop is not None and stop.is_set():
-                    return {"content":[{"type":"text","text":'{"status":"cancelled"}'}]}
+                    if signal is None:
+                        return {"content": [{"type": "text", "text": '{"status":"cancelled"}'}]}
+                    # Wait for atomic commits and the queue's own worker cleanup.
+                    signal.touch()
+                    stop = None
                 try:
-                    output, _ = child.communicate(request, timeout=.25 if stop is not None else None)
+                    output, _ = child.communicate(payload, timeout=.2 if stop is not None else None)
                     break
                 except subprocess.TimeoutExpired:
-                    request = None
+                    payload = None
             if child.returncode:
-                raise RuntimeError("可页 后端异常退出 (%s)" % child.returncode)
+                raise RuntimeError("可页后端异常退出 (%s)" % child.returncode)
             return json.loads(output)
         finally:
             if child.poll() is None:
@@ -40,7 +69,7 @@ def call(service, name, args):
 
 
 class Receivers:
-    """Only long Keye receives leave the serial request loop."""
+    """Run bounded session waits and cancellable presentation batches."""
     def __init__(self):
         self.jobs = {}
         self.lock = threading.Lock()

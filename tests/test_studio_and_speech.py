@@ -42,6 +42,32 @@ def test_studio_public_stdio(tmp_path):
             assert len(names) == len(set(names)) == 35
             assert sum(name.startswith("studio_") for name in names) == 14
             call("studio_catalog")
+            resources = call("studio_catalog", section="resources")
+            assert len(resources) == 6
+            assert any(row["name"] == "OrbitControls" for row in resources)
+            # Construct a one-slide Office document locally, without any user material.
+            from zipfile import ZipFile
+            source_ppt = workspace/"tiny.pptx"
+            relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            pml = "http://schemas.openxmlformats.org/presentationml/2006/main"
+            def relation(kind, path):
+                return (f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                        f'<Relationship Id="r1" Type="{relationships}/{kind}" Target="{path}"/></Relationships>')
+            with ZipFile(source_ppt, "w") as deck_zip:
+                deck_zip.writestr("_rels/.rels", relation("officeDocument","ppt/presentation.xml"))
+                deck_zip.writestr("ppt/presentation.xml",
+                    f'<p:presentation xmlns:p="{pml}" xmlns:r="{relationships}">'
+                    '<p:sldIdLst><p:sldId id="256" r:id="r1"/></p:sldIdLst>'
+                    '<p:sldSz cx="12192000" cy="6858000"/></p:presentation>')
+                deck_zip.writestr("ppt/_rels/presentation.xml.rels", relation("slide","slides/slide1.xml"))
+                deck_zip.writestr("ppt/slides/slide1.xml",
+                    f'<p:sld xmlns:p="{pml}"><p:cSld name="Demo"><p:spTree/></p:cSld></p:sld>')
+            batch = call("studio_import", paths=[str(source_ppt)], operation="convert",
+                         directory=str(workspace), mode="auto")
+            assert (batch["completed"],batch["failed"]) == (1,0)
+            converted = Path(batch["results"][0]["file"])
+            assert converted.parent == workspace and converted.suffix == ".htmlppt"
+            assert call("studio_import", path=str(converted))["id"]
             created = call("studio_create", title="Public Studio Test", width=900, height=600)
             deck = created["id"]
             guide = call("studio_catalog", section="authoring", id=deck)

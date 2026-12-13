@@ -3,6 +3,8 @@
 import json
 import os
 import time
+import threading
+import agent_activity
 from urllib.request import Request, urlopen
 import model_profiles
 
@@ -116,18 +118,62 @@ def visual_parts(store, page, context):
             parts.append(model_profiles.image_part(row["mime"],data))
     return parts
 
-def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, identity=None):
-    ctx = feedback["context"]
-    base = ctx.get("base")
-    if base is None:
-        base = store.state(key)["revision"]
-    with store.db() as db:
-        deck = store.version(db, key, base)
+# Only the blocking transport lives in a background thread. It never submits
+# edits. A late HTTP response cannot resume the caller after cancellation.
+_TRANSPORTS = threading.BoundedSemaphore(4)
+
+
+class WorkerStopped(Exception):
+    pass
+
+
+def _request_while_active(store, deck, task, request, stop):
+    finished = threading.Event()
+    answer, failure = [], []
+
+    def call():
+        try:
+            answer.append(request())
+        except Exception as error:
+            failure.append(error)
+        finally:
+            _TRANSPORTS.release()
+            finished.set()
+
+    pulse = time.monotonic() + 12
+
+    def check_task():
+        nonlocal pulse
+        if stop and stop.is_set():
+            raise WorkerStopped()
+        heartbeat = time.monotonic() >= pulse
+        agent_activity.check_pending(store, deck, task, heartbeat=heartbeat)
+        if heartbeat:
+            pulse = time.monotonic() + 12
+
+    check_task()
+    while not _TRANSPORTS.acquire(timeout=.15):
+        check_task()
+    try:
+        check_task()
+        threading.Thread(target=call, daemon=True, name="Keye-API").start()
+    except Exception:
+        _TRANSPORTS.release()
+        raise
+    while not finished.wait(.15):
+        check_task()
+    check_task()
+    if failure:
+        raise failure[0]
+    return answer[0]
+
+
+def edit_context(deck, ctx, message):
     page = deck["slides"].get(ctx["slide"])
     check(page is not None, "反馈页面已删除")
     scope = scope_of(ctx)
     public_context = {k:v for k,v in ctx.items() if k not in {"imageAttachments","apiProfile"}}
-    content = {"context": public_context, "canvas": canvas(deck), "instruction": feedback["message"]}
+    content = {"context": public_context, "canvas": canvas(deck), "instruction": message}
     adaptive = ctx.get("adaptive", False)
     system = SYSTEM + "\n" + instructions(scope, adaptive=adaptive)
     system += "\n富文本框只提供各片段的原生 OMML，导入排版由可页保管。优先按片段路径局部修改，不要重建整框。"
@@ -152,6 +198,25 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             '\n本轮只提供当前页和页面目录。若用户的要求需要查看或修改其他页面、增删页面或调整页序，'
             '只返回 {"needsDeck":true} 获取整份文稿。其余请求直接返回当前页编辑结果。'
         )
+    return page, scope, adaptive, system, initial_system, content
+
+
+def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, identity=None, stop=None):
+    task = feedback["id"]
+    agent_activity.preparing(store, key, task, api=True)
+
+    def active():
+        if stop and stop.is_set():
+            raise WorkerStopped()
+        agent_activity.check_pending(store, key, task)
+
+    ctx = feedback["context"]
+    base = ctx.get("base")
+    if base is None:
+        base = store.state(key)["revision"]
+    with store.db() as db:
+        deck = store.version(db, key, base)
+    page, scope, adaptive, system, initial_system, content = edit_context(deck, ctx, feedback["message"])
     payload = {
         "model": model,
         "messages": [
@@ -171,6 +236,9 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             user = payload["messages"][1]
             user["content"] = [{"type":"text","text":user["content"]}, *images]
     def submit(edits, reply):
+        active()
+        agent_activity.preview(store, key, task, edits)
+        active()
         if identity and not model_profiles.is_verified(store,identity):
             raise ValueError("配置已变更，原模型结果未写入")
         _restore_layout(deck,edits)
@@ -182,7 +250,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
         if config is not None:
             if identity and not model_profiles.is_verified(store,identity):
                 raise ValueError("模型配置已变更")
-            return model_profiles.chat(config,payload["messages"],timeout)
+            return model_profiles.chat({**config, "_check": active},payload["messages"],timeout)
         req = Request(endpoint.rstrip("/") + "/chat/completions", data=json.dumps(payload).encode(), headers=headers)
         with urlopen(req, timeout=timeout) as response:
             return json.load(response)["choices"][0]["message"]["content"].strip()
@@ -191,7 +259,8 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
     page_only = adaptive
     repairs = 0
     while True:
-        answer = request_answer()
+        agent_activity.preparing(store, key, task)
+        answer = _request_while_active(store, key, task, request_answer, stop)
         try:
             body = answer.split("\n", 1)[-1].rsplit("```", 1)[0] if answer.startswith("```") else answer
             data = json.loads(body)
@@ -228,6 +297,32 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             ])
 
 
+def _take_pending(store, deck, task):
+    # All desktop windows share the same inbox. Claim before leaving SQLite
+    # for the HTTP round trip. Request heartbeats allow stale workers to expire.
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT a.phase,a.updated,f.reply FROM agent_runs a
+                 JOIN feedback f ON f.deck=a.deck AND f.id=a.id
+                 WHERE a.deck=? AND a.id=? AND f.state='pending'""", (deck,task)).fetchone()
+        if not row or row["phase"] not in agent_activity.ACTIVE:
+            return False
+        age = time.time()-row["updated"]
+        if row["phase"] in ("processing","editing") and age < agent_activity.IDLE:
+            return False
+        if row["phase"] == "waiting" and row["reply"] and age < 60:
+            return False
+        agent_activity.transition(db,deck,task,"processing")
+        return True
+
+
+def _release_pending(store, deck, task):
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM feedback WHERE deck=? AND id=? AND state='pending'", (deck,task)).fetchone():
+            agent_activity.transition(db,deck,task,"waiting")
+
+
 def watch(store, config=None, stop=None, deck_id=None, identity=None):
     if config is None:
         config = dict(endpoint=os.environ.get("CLASSPAGE_BASE_URL"),model=os.environ.get("CLASSPAGE_MODEL"),
@@ -258,8 +353,13 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                 ):
                     continue
                 try:
-                    process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=config,identity=identity)
+                    if not _take_pending(store, deck["id"], f["id"]):
+                        continue
+                    process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=config,identity=identity,stop=stop)
                     failures.pop(f["id"], None)
+                except WorkerStopped:
+                    _release_pending(store, deck["id"], f["id"])
+                    return
                 except (ScopeError, Conflict) as error:
                     note = ("模型尝试修改当前页以外的内容。若需要跨页，请选择「全部幻灯片」后重新发送。"
                             if isinstance(error, ScopeError) else "内容在模型处理期间已变更，请核对当前内容后重新发送。")
@@ -286,6 +386,8 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                             )
                         except Conflict:
                             pass
+                    else:
+                        _release_pending(store, deck["id"], f["id"])
                     print("反馈保留待处理：", f["id"], str(exc), flush=True)
         if stop:
             stop.wait(1)

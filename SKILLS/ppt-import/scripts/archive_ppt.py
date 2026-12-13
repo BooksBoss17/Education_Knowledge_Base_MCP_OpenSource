@@ -10,6 +10,7 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -190,6 +191,32 @@ def bound(root,args):
     return export_directory(root,args)
 
 
+def bundled_converter():
+    """Use only the host's own installed plugin, never the business workspace."""
+    base = Path(__file__).resolve().parents[3]
+    plugin = base / "TOOLS/slide_studio"
+    manifest = plugin / "RELEASE_MANIFEST.json"
+    host = base / "TOOLS/education_mcp/RELEASE_MANIFEST.json"
+    if not manifest.is_file() or not host.is_file():
+        return None
+    expected = read(host)["tool_manifests"]["TOOLS/slide_studio/RELEASE_MANIFEST.json"]
+    require(digest(manifest) == expected, "可页插件登记与发布清单不匹配")
+    files = read(manifest)["files"]
+    if "plugin/direct.py" not in files:
+        return None
+    direct = plugin / "plugin/direct.py"
+    require(direct.resolve() == direct and digest(direct) == files["plugin/direct.py"], "可页直转入口校验失败")
+    selection = base / ".local/runtime-selection.json"
+    runtime = Path(sys.executable)
+    if selection.is_file():
+        rel = Path(read(selection)["python"])
+        require(not rel.is_absolute() and ".." not in rel.parts and rel.parts[:2] == (".local", "runtimes"),
+                "请检查知识库运行环境设置")
+        runtime = base / rel
+        require(runtime.is_file(), "找不到知识库运行环境，请先完成安装")
+    return runtime, direct
+
+
 def keye_installation(location):
     location=location or os.environ.get("EKB_KEYE_HOME")
     if not location and os.name=="nt":
@@ -216,10 +243,11 @@ def convert(root,args):
     output=folder/(source.stem+".htmlppt")
     html=output.with_suffix(".html")
     if not output.exists():
-        python,studio=keye_installation(args.keye)
+        bundled = None if args.keye or os.environ.get("EKB_KEYE_HOME") else bundled_converter()
+        python,studio = bundled or keye_installation(args.keye)
         with tempfile.TemporaryDirectory(dir=folder) as scratch:
             candidate=Path(scratch)/"converted.htmlppt"
-            command=[python,"-B","-X","utf8",studio,"convert","--input",source,"--output",candidate]
+            command=[python, *(["-I"] if bundled else []), "-B","-X","utf8",studio,"convert","--input",source,"--output",candidate]
             run=subprocess.run(command,capture_output=True,encoding="utf8",errors="replace")
             require(run.returncode==0 and candidate.is_file(),"可页直转失败："+run.stderr[-1000:])
             immutable_file(output,lambda path:shutil.copyfile(candidate,path))
@@ -434,7 +462,7 @@ def main():
     subs.add_parser("prepare").add_argument("--source",type=Path,required=True)
     direct=subs.add_parser("convert",help="用可页桌面版直转并校验两份成品")
     direct.add_argument("--source",type=Path,required=True)
-    direct.add_argument("--keye",type=Path,help="可页安装目录，默认使用本机安装登记")
+    direct.add_argument("--keye",type=Path,help="指定桌面版可页覆盖默认的知识库插件转换器")
     direct.add_argument("--attempt")
     direct.set_defaults(deck=None,revision=1)
     for action in ("bind","audit","publish"):

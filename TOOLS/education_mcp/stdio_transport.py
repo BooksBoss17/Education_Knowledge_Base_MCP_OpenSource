@@ -40,7 +40,8 @@ def serve_stdio(service, tools, server_info, instructions, receivers, incoming, 
                 elif method == "tools/call":
                     try:
                         name, args = params["name"], params.get("arguments", {})
-                        if name == "studio_session_receive" and args.get("timeout", 20) != 0:
+                        if ((name == "studio_session_receive" and args.get("timeout", 20) != 0)
+                                or (name == "studio_import" and "paths" in args)):
                             receivers.start(request["id"], lambda n=name, a=args: service.call(n, a), reply)
                             continue
                         result = service.call(name, args)

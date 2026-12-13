@@ -61,6 +61,8 @@ def request(config, route, payload=None, timeout=90):
                   data=json.dumps(payload).encode() if payload is not None else None)
     attempts = 2 if config.get("retry", True) else 1
     for attempt in range(attempts):
+        if config.get("_check"):
+            config["_check"]()
         try:
             with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
                 result = response.read(8*1024*1024 + 1)

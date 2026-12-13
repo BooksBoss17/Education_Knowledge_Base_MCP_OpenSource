@@ -11,6 +11,32 @@ import venv
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def build_keye_video(runtime):
+    """Build the optional, source-distributed Windows media helper in the private venv."""
+    if os.name != "nt":
+        return
+    import tempfile
+    win = Path(os.environ["WINDIR"])
+    compiler = win / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    refs = ["System.Runtime.dll", "System.Runtime.InteropServices.WindowsRuntime.dll",
+            "System.Threading.Tasks.dll", "System.Runtime.InteropServices.dll"]
+    refs += [str(win / "System32/WinMetadata" / (name + ".winmd"))
+             for name in ("Windows.Foundation", "Windows.Storage", "Windows.Media")]
+    try:
+        app = runtime / "app"
+        app.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as scratch:
+            output = Path(scratch) / "StudioVideo.exe"
+            subprocess.run([str(compiler), "/nologo", "/platform:x64", "/target:exe",
+                            "/optimize+", "/codepage:65001", "/out:" + str(output),
+                            *["/reference:" + name for name in refs],
+                            str(ROOT / "TOOLS/slide_studio/StudioVideo.cs")],
+                           check=True, timeout=60, cwd=scratch)
+            os.replace(output, app / output.name)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("Optional Keye legacy video build failed:", exc, file=sys.stderr)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--api-config',type=Path,required=True,help='User-owned four-role loopback client configuration')
@@ -39,8 +65,9 @@ def main():
     else:
         subprocess.run([str(python),'-m','pip','install','-r',str(ROOT/'scripts/requirements-core.txt')],check=True)
     subprocess.run([str(python),'-m','pip','install','--no-deps','--ignore-installed',str(wheel)],check=True)
-    subprocess.run([str(python),'-I','-c','import bemarkdown,lxml,fitz,PIL,numpy,psutil,mathtypejx;print(bemarkdown.__version__)'],check=True)
+    subprocess.run([str(python),'-I','-c','import bemarkdown,lxml,fitz,PIL,numpy,psutil,mathtypejx,olefile;print(bemarkdown.__version__)'],check=True)
     subprocess.run([str(python),'-I','-c','import runpy,sys;from pathlib import Path;p=Path(sys.argv[1]);runpy.run_path(str(p/"engine.py"))["engine_root"](p)',str(ROOT/'TOOLS/bemarkdown')],check=True)
+    build_keye_video(runtime)
     config=args.api_config.resolve();subprocess.run([str(python),'-I','-c','from bemarkdown.pdf.local_model_api import read_config;import sys;read_config(sys.argv[1])',str(config)],check=True)
     local=ROOT/'.local';(local/'model-api.json').write_bytes(config.read_bytes())
     receipt={'status':'READY_FULL','python':python.relative_to(ROOT).as_posix(),'wheel_sha256':manifest['wheel']['sha256'],

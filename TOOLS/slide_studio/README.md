@@ -1,39 +1,38 @@
-# 可页 1.9.0
+# 可页核心 1.16.1 与知识库插件 1.8.0
 
-项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+项目作者（GitHub 账号）[BooksBoss17](https://github.com/BooksBoss17)
 
-可页是通用的 Agent 幻灯片编辑器。知识库插件提供 14 项 `studio_*` 工具。已接入教育 MCP 的会话可直接调用。桌面与插件默认共用当前 Windows 用户的可页资料库，使用自定义库时两端应设置相同的 `CLASSPAGE_STUDIO_HOME`。
+公开清单的 `version` 延续桌面核心版本，`adapter_version` 是插件独立版本。这里的 1.8.0 对应新适配器，前一版公开清单中的 1.9.0 表示旧桌面核心。两种编号独立。完整模式在 Windows 安装时从仓库内的 `StudioVideo.cs` 本地编译旧视频转换助手。若缺少编译器或媒体组件，受影响的视频会按导入提示保留原片或封面。
 
-- `studio_import` 接受允许目录内的 HTML、HTMLPPT 和已有的演示文稿输入。自包含 HTML 保留为一张网页幻灯片，`studio_inspect` 返回的 `webPage` 标识整页内容。外置脚本、图片等资源请先内嵌到 HTML。可页格式的文件会还原页序、可编辑对象、公式与笔迹。
-- `studio_export` 指定幻灯片 ID 与工作区内已存在的输出目录。省略 `format` 时生成浏览器可播放的单文件 `.html`。传入 `"format": "htmlppt"` 可生成供可页默认打开的单文件 `.htmlppt`。目标文件存在且内容不同时请选择其他目录。
-- 在桌面编辑器选择“连接模型 → 连接 Agent 软件”，在所选会话调用 `studio_session_pair`。后续用同一凭据调用 `studio_session_receive`、`studio_session_ack` 和 `studio_session_reply`。接收最长等待 45 秒，超时后可再次接收。凭据仅由配对会话保存。已绑定的会话继续使用原凭据。
-- WPS 演示文稿导入依赖本机 WPS，快照及原创页打包依赖 Edge 或 Chrome。桌面端的拖放、放映工具栏及另存为可通过 Windows 安装包使用。
+基础连接包可查阅资源、创建、查看、编辑、导出文稿和查看文稿库。原生导入、打包、快照及协作需要完整模式。完整模式通过教育知识库 MCP 提供 14 项 `studio_*` 工具。重新连接后查看 `studio_catalog(section="authoring")`。使用桌面可页时，二者默认共用当前 Windows 用户的可页文稿库。自定义库请让两端使用相同的 `CLASSPAGE_STUDIO_HOME`。不要求启动桌面可页，也无需另外登记一份独立 MCP。
 
-[可页源码及 Windows 安装程序](https://github.com/BooksBoss17/Keye)
+## 导入和转换
 
-制作整稿时从 studio_create 返回的 authoring 开始；对已有文稿使用 studio_catalog(section="authoring", id=文稿ID)。读取实际画布后规划内容、构建 HTML 场景并绑定动作。当前页和自定义场景留言保持页面范围，整稿留言可通过原回执原子提交多页修改。
+| 目的 | 调用示例 |
+| --- | --- |
+| 加入文稿库并取得可编辑 ID | `studio_import(path="文稿/示例.pptx")` |
+| 复用同一工作稿 | `studio_import(path="文稿/示例.pptx", reuse=true)` |
+| 批量加入文稿库 | `studio_import(paths=["甲.ppt","乙.pptx"])` |
+| 只生成自包含 HTMLPPT | `studio_import(paths=["甲.ppt","乙.pptx"], operation="convert", directory="输出")` |
+| 显式使用 WPS 演示 | `studio_import(path="旧稿.ppt", engine="wps")` |
+| 用可页修改已有 HTMLPPT | `studio_import(path="输出/甲.htmlppt")` |
 
-展示公式必须使用 OMML。原生 formula 使用 omml 字段，分式采用 m:f、m:num 和 m:den；完整对象见 studio_catalog(section="authoring") 的 formulaExample。自定义场景支持 application/omml+xml 和 window.studioFormula。
+- 单份提供 `path`。批量提供 `paths`，每次 1 至 200 份 PPT 或 PPTX，返回的 `results` 与输入顺序相同。逐项读取 `state` 和成功时的 `id` 或 `file`。输入必须位于工作区或已授权输入根目录内。输出只能选工作区内已经存在的目录。仅转换遇到同名文件会自动另取名称。批量任务支持 MCP 请求取消，已完成的文件保留。
+- 默认使用可页原生引擎。`mode="auto"` 按可用内存、处理器、供电与磁盘情况调度，批量加入文稿库最多同时两份，仅转换最多四份。`serial` 逐页处理，`parallel` 在一份文稿内并行处理相邻两页。指定 `engine="wps"` 需要 Windows 上可用的 WPS 演示。
+- 默认不读取外链视频。确认原稿和同目录文件可信时可在原生转换中加 `local_video=true`。不访问视频网址。旧编码转码依赖 Windows 的媒体组件。无法完整恢复的内容请查看文稿的导入说明。
+- 也支持单份 HTML 或 HTMLPPT。独立网页作为整页内容保留，导入不执行脚本。独立网页所需的脚本与素材请提前内嵌。
+- 正式入库按[知识库 PPT 导入流程](../../SKILLS/ppt-import/SKILL.md)核对两份成品的文字排版和 OMML，确认后发布并备份原件。仅转换和加入本地文稿库均不会直接发布知识库资料。
 
-互动网页缓存保存在本机文稿库。已绑定桌面会话的通知由可页安装版和相应宿主提供；本适配器负责读写、收件、回执和导出。
+## 资源与离线播放
 
-普通框选交接选中的对象，划区识别交接页面和矩形坐标。
+`studio_catalog(section="resources")` 列出 Three.js、轨道控制器、glTF 加载器、ECharts、D3 和 Matter.js。附加 `name` 取得使用示例。指定单个资源时，`preview="cover"` 会附上预览图，`preview="component"` 返回可编辑的互动组件。获取组件时可附加文稿的 `id`，让示例尺寸匹配实际画布。将返回的 `component` 用作新对象的值，并把对象编号加入该页 `order`。普通查询只返回目录。在组件中声明 `dependencies`，工具会补齐依赖。首次使用可在工作区的 `Resources/Keye/` 缓存经过摘要核对的文件。只读工作区可使用插件自带资源。导出的文稿只包含实际引用的资源，离开本机也可以离线放映。
 
-导出的幻灯片在放映时可从擦除设置向左滑到底清除当前页笔迹。
+编辑前用 `studio_inspect` 核对页、对象、步骤和修订号。用 `studio_snapshot` 查看指定页或播放步骤。`studio_export` 可导出 HTML 或 HTMLPPT，`studio_package` 可导出带 HTML 和逐页图片的 ZIP。已有不同内容的同名导出文件会受到保护。原生文稿没有 WPS 原图时请使用默认快照。支持已有黑板与笔迹、平滑切换、交互动画和方向键步进。
 
-放映时，← 和 → 切换步骤，↑ 和 ↓ 直接换页。翻页笔的 Page Up 和 Page Down 对应上一步和下一步。互动组件由鼠标操作。
+## 协作
 
-导入 PPTX 时可保留窥入、擦除、飞入和缓慢进入等效果的原稿参数，并保留支持的缩放倍率、不透明度与组合匹配信息。
+使用桌面端的配对码调用 `studio_session_pair`，凭据仅保留在配对会话中。`studio_session_receive` 返回留言后先 `studio_session_ack`。按返回的页面、对象、区域和授权范围修改。只有整稿授权允许跨页。
 
-## 编辑与播放
+多步修改继续使用 `studio_edit`，`command.op` 设为 `task`。配对任务用留言的 `feedbackId` 作 `taskId`，附带凭据。独立任务用 `action="begin"` 和唯一 `request` 开始。步骤前报告 `progress`，每步用 `step` 提交当前 `base`、新的 `request` 和 `edits`。重试同一步沿用原请求编号。用 `status` 查询进度，被打断后停止旧任务。独立任务以 `finish` 或 `fail` 结束。已配对任务使用 `studio_session_reply` 收尾，不重复提交已写入的步骤。
 
-- 修改混排文本前，先用 `studio_inspect` 查看页面，按返回的 `richTextEditing` 说明定位文本段。局部替换时提供预期原文，保留其他文本段和行内 OMML。
-- 自动和分步展示可为使用可页时钟或已标记 CSS 动画的组件设置局部播放控件。自主和混合组件可先示范再接管。手动接管后翻页跳过该对象的后续预设，同组文字继续揭晓。跨页返回需要组件显式提交要恢复的状态。
-- 旧稿沿用原有播放方式。已导出的离线文件内含播放器，使用新能力时请重新导出。详见[组件格式](https://github.com/BooksBoss17/Keye/blob/v1.9.0/FORMAT.md)。
-
-## 与可页 1.9.0 互通
-
-- 文稿可包含多块黑板。黑板和批注保存在同一份 HTMLPPT 内，黑板不占幻灯片页码。导出的 HTML 使用同一播放器，支持交互组件、平滑切换和放映批注。桌面端的防误选仅在可页放映窗口生效。
-- 可页通过 WPS 演示读取 PPT 或 PPTX，保留可编辑文字和可解析的 OMML 公式，无法直接转换的效果可采用相近效果。检查转换说明以了解具体替代。知识库归档按照宿主的 PPT 导入 Skill 执行。
-- 可通过 Codex、Claude Code、DeepSeek Harness 和 WorkBuddy 进行会话配对。配对凭据与 MCP 登记由各自宿主管理。
-- 中文备用字体 Noto Sans SC 和 Noto Serif SC 的授权文件随附在 ui/fonts 下。旧式公式解析使用 [mathtypejx MTEF](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70)，保留 [MIT 许可](keye_mtef/LICENSE)。旧式公式依赖 olefile 与 lxml，不能解析时保留外观并给出提示。
+项目代码与第三方资源分别遵循 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和[第三方组件说明](THIRD_PARTY_NOTICES.md)。

@@ -9,6 +9,7 @@ import uuid
 from motion import CATALOG
 from equations import normalize
 import richtext
+import component_resources as libraries
 from pptx_motion import valid_motion
 
 FORMAT = "classpage/1"
@@ -105,13 +106,15 @@ def ordered(container, field):
 
 
 def asset_ids(deck):
-    ids = set()
+    ids = set(libraries.references(deck))
+    for face in deck.get("pptFonts",[]):
+        ids.add(face["asset"])
     for slide in deck["slides"].values():
         ids.update(slide[k] for k in ("reference", "backdrop", "webPage") if slide.get(k))
         ids.update(
             obj[k]
             for obj in slide["elements"].values()
-            for k in ("asset", "poster")
+            for k in ("asset", "poster", "pptOriginalMedia")
             if obj.get(k)
         )
     return ids
@@ -119,7 +122,7 @@ def asset_ids(deck):
 
 def validate(deck):
     check(
-        deck["format"] == FORMAT
+        deck["format"] in (FORMAT, libraries.FORMAT)
         and string(deck["title"], 160)
         and deck["title"].strip(),
         "无效幻灯片格式或名称",
@@ -128,6 +131,12 @@ def validate(deck):
     check(
         color(deck["theme"]["accent"]) and color(deck["theme"]["paper"]), "主题颜色无效"
     )
+    fonts=deck.get("pptFonts",[])
+    check(isinstance(fonts,list) and len(fonts)<=24 and all(
+        isinstance(f,dict) and string(f.get("family"),128) and f["family"].strip()
+        and type(f.get("bold")) is bool and type(f.get("italic")) is bool
+        and isinstance(f.get("asset"),str) and ASSET.fullmatch(f["asset"]) for f in fonts),
+        "内嵌字体记录无效")
     slides = ordered(deck, "slides")
     check(0 < len(slides) <= 2000, "幻灯片需要 1–2000 页")
     boards = deck.get("boards", [])
@@ -140,10 +149,11 @@ def validate(deck):
             check(all(number(board[k],1,100000) for k in ("width","height")), "黑板尺寸无效")
         strokes = ordered(board, "elements")
         check(all(isinstance(o, dict) and o.get("type") == "ink" and
-                  not any(k in o for k in ("asset", "html", "pptText", "original", "poster"))
+                  not any(k in o for k in ("asset", "html", "pptText", "original", "poster", "pptOriginalMedia"))
                   for o in strokes.values()), "黑板只能包含笔迹")
         # Reuse the slide ink checks, without putting boards into the presentation order.
         board_pages.append(dict(board, title="", notes="", background="#ffffff", transition="none", steps=[]))
+    uses_libraries = False
     for slide in [*slides.values(), *board_pages]:
         if "webPage" in slide:
             check(isinstance(slide["webPage"],str) and ASSET.fullmatch(slide["webPage"]), "网页资源标识无效")
@@ -157,6 +167,11 @@ def validate(deck):
         items = ordered(slide, "elements")
         check(len(items) <= 5000, "页面对象过多")
         for object_id, obj in items.items():
+            if "dependencies" in obj:
+                refs = obj["dependencies"]
+                check(obj.get("type") == "component" and bool(refs)
+                      and libraries.resolve(refs) == refs, "组件离线资源引用不完整或未锁定")
+                uses_libraries = True
             if obj.get("type") == "ink":
                 ink = obj.get("ink")
                 check(isinstance(ink, dict), "笔迹数据无效")
@@ -237,6 +252,7 @@ def validate(deck):
                 and number(step["delay"], 0, 120),
                 "无效动画或动画目标",
             )
+    check(uses_libraries == (deck["format"] == libraries.FORMAT), "离线资源与幻灯片格式版本不符")
     check(
         all(isinstance(a, str) and ASSET.fullmatch(a) for a in asset_ids(deck)),
         "资源 ID 无效",
@@ -339,5 +355,6 @@ def apply_edits(current, base, edits, *, authored=False):
         else:
             a[key] = copy.deepcopy(op["value"])
             b[key] = copy.deepcopy(op["value"])
+    libraries.bind(draft, FORMAT)
     validate(draft)
     return normalize(draft,current,authored=authored)

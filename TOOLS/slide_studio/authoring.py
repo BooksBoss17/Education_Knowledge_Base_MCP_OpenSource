@@ -66,10 +66,11 @@ def scope_of(context):
 
 
 def instructions(scope, *, adaptive=False):
+    from component_resources import instructions as library_instructions
     parts = [ADAPTIVE_GUIDE if adaptive else SCOPE_GUIDES[scope]]
     if scope != "page":
         parts.append(MODELING)
-    parts.extend([ANIMATION_GUIDANCE, OMML_RULE, RICH_GUIDE["read"], RICH_GUIDE["edit"], VERIFY])
+    parts.extend([ANIMATION_GUIDANCE, library_instructions(), OMML_RULE, RICH_GUIDE["read"], RICH_GUIDE["edit"], VERIFY])
     return "\n".join(parts)
 
 

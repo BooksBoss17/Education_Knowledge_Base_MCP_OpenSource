@@ -1,0 +1,84 @@
+{
+  "three": {
+    "version": "0.160.0",
+    "name": "Three.js",
+    "api": "THREE",
+    "needs": [],
+    "file": "three-0.160.0.min.js.gz",
+    "source": "three",
+    "license": "MIT",
+    "encoding": "gzip",
+    "decodedBytes": 664951,
+    "bytes": 177748,
+    "asset": "b3a5bd260f0e2a1df920f522dad19ad1db258e48b0dde58f9cd33828d135e3e1"
+  },
+  "orbit-controls": {
+    "version": "0.160.0",
+    "name": "OrbitControls",
+    "api": "THREE.OrbitControls",
+    "needs": [
+      "three@0.160.0"
+    ],
+    "file": "orbit-controls-0.160.0.min.js.gz",
+    "source": "three",
+    "license": "MIT",
+    "encoding": "gzip",
+    "decodedBytes": 14454,
+    "bytes": 4724,
+    "asset": "c9262b6193f1092e49a086d6ea619af532b7143a651454f600db4af11614dd08"
+  },
+  "gltf-loader": {
+    "version": "0.160.0",
+    "name": "GLTFLoader",
+    "api": "THREE.GLTFLoader",
+    "needs": [
+      "three@0.160.0"
+    ],
+    "file": "gltf-loader-0.160.0.min.js.gz",
+    "source": "three",
+    "license": "MIT",
+    "encoding": "gzip",
+    "decodedBytes": 48075,
+    "bytes": 15060,
+    "asset": "2d98ac6f60a5924e8d1957fb4afee0afaa467646fdd760ddc0a8cb5869e28f32"
+  },
+  "echarts": {
+    "version": "6.0.0",
+    "name": "Apache ECharts",
+    "api": "echarts",
+    "needs": [],
+    "file": "echarts-6.0.0.min.js.gz",
+    "source": "echarts",
+    "license": "Apache-2.0",
+    "encoding": "gzip",
+    "decodedBytes": 1134669,
+    "bytes": 382347,
+    "asset": "b74fa9620f0b76c4f57aeab081056f6c962046fe76b75ace88a8b305195a9d68"
+  },
+  "d3": {
+    "version": "7.9.0",
+    "name": "D3.js",
+    "api": "d3",
+    "needs": [],
+    "file": "d3-7.9.0.min.js.gz",
+    "source": "d3",
+    "license": "ISC",
+    "encoding": "gzip",
+    "decodedBytes": 293175,
+    "bytes": 98897,
+    "asset": "83812f92b542d50d8b494084cdf7ae257a3db3df55c4d856b01b49616861e8ff"
+  },
+  "matter-js": {
+    "version": "0.20.0",
+    "name": "Matter.js",
+    "api": "Matter",
+    "needs": [],
+    "file": "matter-js-0.20.0.min.js.gz",
+    "source": "matter-js",
+    "license": "MIT",
+    "encoding": "gzip",
+    "decodedBytes": 84602,
+    "bytes": 27767,
+    "asset": "72465c9b206b0aff60817117932a5631dff2469170b0adf6624a606fda011f72"
+  }
+}

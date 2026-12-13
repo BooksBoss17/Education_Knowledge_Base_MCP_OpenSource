@@ -15,9 +15,9 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 **给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
-核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.19.0**，发行包 **0.19.3**。
+核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.19.0**，源码包 **0.19.4**。
 
-完整模式新增分类检索、来源打开和索引维护。按教材、原卷或课件等范围查找资料，可在导入结束后刷新受影响类别。PPT 归档使用支持直转的可页桌面版和本机 WPS 演示生成 HTMLPPT 与离线 HTML，检查两份成品的文字位置及 OMML 后逐份入库。详见[教学资料检索与索引](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)和[PPT 入库说明](SKILLS/ppt-import/SKILL.md)。
+完整模式新增分类检索、来源打开和索引维护。按教材、原卷或课件等范围查找资料，可在导入结束后刷新受影响类别。PPT 归档优先使用随附的可页原生转换器生成 HTMLPPT 与离线 HTML，无需安装 WPS 或可页桌面版，检查两份成品的文字位置及 OMML 后逐份入库。详见[教学资料检索与索引](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)和[PPT 入库说明](SKILLS/ppt-import/SKILL.md)。
 
 ## 知识库目录与文件统计
 
@@ -27,9 +27,9 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 `complete=false` 表示有链接跳过、目录不可读或扫描中出现错误；此时给用户说明覆盖范围。子目录行也标记是否完整，无法读取的目录会标为部分统计。返回错误及跳过链接的总数和各自最多 100 条样例。盘点只读取文件系统元数据。连接时使用的 `inspect` 仍只核对已配置的框架目录。
 
-## 可页 1.9.0 与语音提供方
+## 可页幻灯片工具与语音提供方
 
-可页 1.9.0 MCP 提供 14 项工具，可创建、编辑、导入及导出 HTML 和 HTMLPPT 幻灯片，保留黑板和批注，并与同机可页的会话协作。WPS PPT 导入与浏览器截图各需相应本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
+可页核心 1.16.1 与知识库插件 1.8.0 在完整模式下提供 14 项工具。基础连接包保留六项文稿工具。完整模式可批量转换 PPT、PPTX，预览离线资源，分步编辑并导出 HTML 或 HTMLPPT，保留黑板和批注。可选的 WPS 兼容模式和浏览器截图需要相应的本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
 
 可在同一文本框内修改文字与行内公式。交互演示由操作者接管后，翻页保留当前结果。制作物理演示时可选用[可页物理演示技能](SKILLS/keye-physics-demonstrations/SKILL.md)。
 

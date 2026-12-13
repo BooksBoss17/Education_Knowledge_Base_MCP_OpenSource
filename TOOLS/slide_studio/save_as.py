@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -34,13 +35,69 @@ def _digest(path):
         return None
 
 
+class ConversionOutput:
+    """Scope a *new* converted file to the transaction that registers it.
+
+    The caller enters this before opening the database transaction. Rollback
+    must never remove a pre-existing file or someone else's later edits.
+    """
+    def __init__(self):
+        self.created = None
+
+    def __enter__(self):
+        return self
+
+    def publish(self, tmp, path, digest):
+        check(self.created is None, "同一次转换只能生成一个文件")
+        original = tmp.stat()
+        if os.name == "nt":
+            tmp.rename(path)  # Windows rejects a concurrent creation.
+        else:
+            os.link(tmp, path)
+        self.created = path, original, digest
+
+    def __exit__(self, error, exc, traceback):
+        if error is None or self.created is None:
+            return
+        path, original, digest = self.created
+
+        def unchanged():
+            current = path.lstat()
+            return (original.st_ino and os.path.samestat(current, original)
+                    and current.st_size == original.st_size and current.st_mtime_ns == original.st_mtime_ns)
+
+        try:
+            if unchanged() and _digest(path) == digest and unchanged():
+                path.unlink()
+            else:
+                raise ValueError("保存记录失败，已保留发生变化的文件：" + path.name) from exc
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            raise ValueError("保存记录失败，文件仍在转换文件夹中：" + path.name) from err
+
+
+def record_output(db, path, digest, previous=None):
+    # Saving edits to an imported original must not turn it into a disposable
+    # output. Only advance an existing record if its prior bytes also match.
+    if previous is None:
+        db.execute("INSERT OR REPLACE INTO generated_outputs(path,digest) VALUES (?,?)",
+                   (str(path), digest))
+    else:
+        db.execute("UPDATE generated_outputs SET digest=? WHERE path=? AND digest=?",
+                   (digest, str(path), previous))
+
+
 def bind_working_file(db, key, path, digest, revision, fingerprint):
     db.execute("""INSERT INTO working_files(deck,path,digest) VALUES (?,?,?)
                   ON CONFLICT(deck) DO UPDATE SET path=excluded.path,digest=excluded.digest""",
                (key,str(path),digest))
     db.execute("INSERT OR REPLACE INTO working_file_sync VALUES (?,?)",(key,revision))
     db.execute("INSERT OR REPLACE INTO source_locations VALUES (?,?)",(key,str(path)))
-    db.execute("DELETE FROM opened_sources WHERE deck=?", (key,))
+    # Saving new HTMLPPT bytes invalidates the old file digests, not the PPT
+    # fingerprint. Opening the original again should keep the edited document.
+    db.execute("""DELETE FROM opened_sources WHERE deck=? AND fingerprint NOT IN
+                  (SELECT fingerprint FROM ppt_origins WHERE deck=?)""", (key,key))
     # The name-based key preserves compatibility with uploads. The path-based key also
     # verifies independent, initially identical files with the same name in two folders.
     db.executemany("INSERT OR IGNORE INTO opened_sources VALUES (?,?)", [
@@ -69,7 +126,8 @@ def legacy_source_for_path(db, path, fingerprint):
 def open_working_file(store, deck, path, digest, fingerprint):
     normalize(deck)
     with store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         if _digest(path) != digest:
             raise Conflict("文件在打开期间发生了变化，请重新打开")
         owner = db.execute("SELECT deck,digest FROM working_files WHERE path=? COLLATE NOCASE",
@@ -144,6 +202,10 @@ def _board_file_path(store, db, key, deck):
         folder = store.path.parent.resolve() / "documents"
         folder.mkdir(exist_ok=True)
         stem = filename(deck["title"], "")
+    return available_htmlppt(db, folder, stem)
+
+
+def available_htmlppt(db, folder, stem):
     base = folder / (stem + ".htmlppt")
     for n in range(1, 10001):
         candidate = base if n == 1 else folder / (stem + " (" + str(n) + ").htmlppt")
@@ -151,6 +213,89 @@ def _board_file_path(store, db, key, deck):
                 "SELECT 1 FROM working_files WHERE path=? COLLATE NOCASE", (str(candidate),)).fetchone():
             return candidate
     raise Conflict("请选择其他 HTMLPPT 文件名")
+
+
+def default_conversion_folder(store):
+    app = Path(__file__).resolve().parent
+    # An unpackaged development server uses its own isolated profile.
+    root = app.parent if app.name == "app" and (app.parent / "Keye.exe").is_file() else store.path.parent
+    return root.resolve() / "转换文件"
+
+
+def conversion_settings(store, db=None):
+    with (store.db() if db is None else nullcontext(db)) as conn:
+        row = conn.execute("SELECT path FROM ppt_conversion_folder WHERE singleton=1").fetchone()
+    return {"path": row[0] if row else str(default_conversion_folder(store)), "isDefault": not row}
+
+
+def conversion_folder(store, db=None, *, check_writable=False):
+    setting = conversion_settings(store, db)
+    folder = Path(setting["path"])
+    try:
+        if setting["isDefault"]:
+            folder.mkdir(exist_ok=True)
+        if not folder.is_absolute() or not folder.is_dir() or folder.resolve(strict=True) != folder:
+            raise ValueError("PPT 转换文件夹已移动或不可用，请在主页设置中更改保存位置。")
+        if check_writable:
+            with tempfile.NamedTemporaryFile(dir=folder, prefix=".keye-write-"):
+                pass
+        return folder
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("无法访问 PPT 转换文件夹，请在主页设置中更改保存位置。") from exc
+
+
+def configure_conversion_folder(store, path):
+    """Only called for a trusted desktop selection or an explicit reset."""
+    default = default_conversion_folder(store)
+    folder = default if path is None else Path(path)
+    check(folder.is_absolute(), "请选择有效的文件夹")
+    try:
+        if folder == default:
+            folder.mkdir(exist_ok=True)
+        resolved = folder.resolve(strict=True)
+        check(folder != default or resolved == default, "默认转换文件夹已被重定向，请选择其他位置。")
+        folder = resolved
+        check(folder.is_dir(), "请选择文件夹")
+        # A read-only folder must not replace a valid preference.
+        with tempfile.NamedTemporaryFile(dir=folder, prefix=".keye-write-"):
+            pass
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("无法写入这个文件夹，请选择其他位置。") from exc
+    with store.db() as db:
+        if folder == default:
+            db.execute("DELETE FROM ppt_conversion_folder WHERE singleton=1")
+        else:
+            db.execute("INSERT OR REPLACE INTO ppt_conversion_folder VALUES(1,?)", (str(folder),))
+        return conversion_settings(store, db)
+
+
+def save_ppt_conversion(store, key, source_name, fingerprint, progress=None):
+    """Attach the first converted file to the import itself, without making a second deck."""
+    if hasattr(store, "prepare_write"):
+        store.prepare_write()
+    with store.db() as db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        linked = db.execute("SELECT path FROM working_files WHERE deck=?", (key,)).fetchone()
+        if linked:
+            return linked[0]
+        check(db.execute("SELECT 1 FROM opened_sources WHERE deck=? AND fingerprint=?",
+                         (key, fingerprint)).fetchone(), "PPT 导入记录已变化，请重新打开文件")
+        folder = conversion_folder(store, db)
+        path = available_htmlppt(db, folder, filename(Path(source_name).stem, ""))
+        # Adopting a cached deck must never turn outstanding changes into a save.
+        revision = db.execute("""SELECT COALESCE(s.revision,d.revision) FROM decks d
+                                 LEFT JOIN document_saves s ON s.deck=d.id WHERE d.id=?""", (key,)).fetchone()[0]
+        deck = store.version(db, key, revision)
+        db.execute("INSERT INTO ppt_origins VALUES(?,?)", (key, fingerprint))
+        if progress:
+            progress(99, "正在保存 " + path.name)
+        try:
+            _publish(store, db, key, deck, revision, path, None, "PPT 转换", converted=True,
+                     before_publish=getattr(progress, "seal", None), poll=getattr(progress,"check",None))
+        except OSError as exc:
+            raise ValueError("无法保存转换文件，请检查磁盘空间或在主页设置中更改文件夹。") from exc
+        return str(path)
 
 
 def save_working_file(store, key, revision, destination=None, *, connection=None, include_boards=False):
@@ -189,26 +334,58 @@ def save_working_file(store, key, revision, destination=None, *, connection=None
                 if synced and synced[0] == revision:
                     document_history.saved(db,key,revision)
                     return {"id":key,"file":str(path)}
-        payload = offline_pack(store.pack_deck(db,deck),target).encode("utf8")
-        digest = hashlib.sha256(payload).hexdigest()
-        fingerprint = source_fingerprint(path.name,[digest])
-        bind_working_file(db,target,path,digest,0 if creating else revision,fingerprint)
-        store.log_change(db,target,"另存为" if creating else "保存文件",str(path))
-        document_history.saved(db,target,0 if creating else revision)
-        tmp = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".keye-",delete=False) as output:
-                tmp = Path(output.name)
-                output.write(payload)
-            if _digest(path) != expected:
-                raise Conflict("保存期间目标文件已变化，请重新选择")
-            if expected is None and os.name == "nt":
-                tmp.rename(path)  # Windows rejects a concurrent creation.
-            elif expected is None:
-                os.link(tmp,path)
-            else:
-                os.replace(tmp,path)
-        finally:
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
+        _publish(store, db, target, deck, 0 if creating else revision, path, expected,
+                 "另存为" if creating else "保存文件")
         return {"id":target,"file":str(path)}
+
+
+def _publish(store, db, target, deck, revision, path, expected, action, *, converted=False, before_publish=None, poll=None):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".keye-",delete=False) as output:
+            tmp = Path(output.name)
+            if converted and deck.get("pptEngine")=="native":
+                from ppt_native_stream import stream_offline
+                digest=stream_offline(output,db,deck,target,poll=poll)
+            else:
+                payload=offline_pack(store.pack_deck(db,deck),target).encode("utf8")
+                digest=hashlib.sha256(payload).hexdigest()
+                output.write(payload)
+        fingerprint = source_fingerprint(path.name,[digest])
+        bind_working_file(db,target,path,digest,revision,fingerprint)
+        record_output(db, path, digest, expected)
+        store.log_change(db,target,action,str(path))
+        if converted:
+            document_history.baseline(db,target,revision)
+        else:
+            document_history.saved(db,target,revision)
+        if expected is None:
+            if os.path.lexists(path):
+                raise Conflict("保存期间目标文件已变化，请重新选择")
+            if before_publish:
+                before_publish()
+            pending = getattr(store, "conversion_output", None) if converted else None
+            (pending or ConversionOutput()).publish(tmp, path, digest)
+        else:
+            _replace_unchanged(tmp, path, expected)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _replace_unchanged(tmp, path, expected):
+    # Windows may briefly deny replacement while a previewer is reading a
+    # newly created file. Recheck the digest on every attempt, including retries.
+    for delay in (0, 0.04, 0.08, 0.16, 0.28):
+        if delay:
+            time.sleep(delay)
+        if _digest(path) != expected:
+            raise Conflict("保存期间目标文件已变化，请重新选择")
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            locked = exc
+    raise ValueError("无法写入文件，请关闭占用它的程序后重试，或另存为其他文件。") from locked

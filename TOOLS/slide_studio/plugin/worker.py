@@ -1,15 +1,17 @@
+"""Execute a single educational MCP request in a private interpreter."""
+import base64
 import json
 from pathlib import Path
 import sys
 
-package = Path(__file__).resolve().parents[1]
-if not (package / "deck.py").is_file():
-    # Development keeps the editor and the adapter in separate product directories.
-    package = package.parent / "软件与内置MCP" / "源码"
-sys.path.insert(0, str(package))
-from deck import check
+adapter = Path(__file__).resolve().parent
+package = adapter.parent
+sys.path[:0] = [str(package), str(adapter)]
+
+import component_resources as resources
+from deck import blank, check, element
+from kb_files import Access, export_document, import_documents
 from mcp_stdio import TOOLS, invoke_tool
-from portable import export_suffix, filename
 from store import Store
 from studio import DEFAULT_HOME
 
@@ -19,33 +21,44 @@ def execute(request):
     check(name in TOOLS, "未知可页工具")
     args = request["args"]
     check(isinstance(args, dict), "参数必须为对象")
-    workspace = Path(request["workspace"])
-    roots = [Path(p) for p in request["roots"]]
-    store = Store(DEFAULT_HOME / "studio.sqlite")
-    def allowed(path, scope):
-        resolved = path.resolve()
-        check(any(resolved.is_relative_to(p) for p in scope), "幻灯片路径超出配置的目录")
-        return resolved
+    access = Access(request["workspace"], request["roots"])
+    resources.use_workspace(access.workspace)
+    if name == "catalog" and "preview" in args:
+        check(args.get("section") == "resources" and isinstance(args.get("name"), str),
+              "预览须指定 section=resources 和单个资源名称")
+        entry = resources.catalog(args["name"])[0]
+        short = entry["id"].partition("@")[0]
+        label, hint = resources.PREVIEWS[short]
+        value = {"resource": entry, "title": label, "hint": hint}
+        choice = args["preview"]
+        check(choice in ("cover", "component"), "请选择资源封面或组件示例")
+        if choice == "component":
+            doc = Store(DEFAULT_HOME / "studio.sqlite").state(args["id"])["deck"] if args.get("id") else blank("")
+            width, height = doc["width"], doc["height"]
+            w = min(width * .84, height * .84 * 16 / 9)
+            h = w * 9 / 16
+            value["component"] = element("component", x=(width-w)/2, y=(height-h)/2, w=w, h=h,
+                                         **resources.preview(short))
+        content = [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]
+        if choice == "cover":
+            content.append({"type": "image", "mimeType": "image/png",
+                            "data": base64.b64encode(resources.cover(short)).decode("ascii")})
+        return {"content": content}
+    only = name == "import" and args.get("operation") == "convert"
+    store = None if only else Store(DEFAULT_HOME / "studio.sqlite")
     if name == "import":
-        src = allowed(workspace / args["path"], roots)
-        if src.suffix.lower() in {".html", ".htmlppt"}:
-            images = allowed(src.parent / "images", roots)
-            for asset in images.glob("[0-9]*.png"):
-                allowed(asset, roots)
-        args["path"] = str(src)
-    if name in {"export", "package"}:
-        directory = allowed(workspace / args["directory"], [workspace])
-        output = filename(store.state(args["id"])["deck"]["title"], export_suffix(args) if name=="export" else ".html")
-        if name == "package":
-            output = output[:-5] + ".zip"
-        allowed(directory / output, [workspace])
-        args["directory"] = str(directory)
-    return invoke_tool(store, name, args)
+        flag = Path(request["cancel"]) if request.get("cancel") else None
+        result = import_documents(store, access, args, flag)
+    elif name in ("export", "package"):
+        result = export_document(store, access, args, archive=name == "package")
+    else:
+        return invoke_tool(store, name, args)
+    return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
 
 
 if __name__ == "__main__":
     try:
         response = execute(json.load(sys.stdin))
     except Exception as exc:
-        response = {"isError": True, "content": [{"type":"text","text":str(exc)}]}
+        response = {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     print(json.dumps(response, ensure_ascii=True))

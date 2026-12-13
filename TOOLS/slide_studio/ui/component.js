@@ -329,12 +329,16 @@ const StudioComponent = (() => {
     return bar;
   }
   window.addEventListener("message", e => {
-    if (e.data?.type !== "studio-clock-ready") return;
+    if (e.data?.type !== "studio-clock-ready" && e.data?.type !== "studio-libraries-ready") return;
     const frame = [...document.querySelectorAll("iframe.component-frame")].find(f => f.contentWindow === e.source);
     const state = channels.get(frame);
+    if (e.data.type === "studio-libraries-ready") {
+      state?.librariesReady?.();
+      return;
+    }
     if (state?.local && !state.bar) state.bar = localControls(frame, state.local);
   });
-  function create(obj, live, wheelNavigation = false, editing = false, resume = null) {
+  function create(obj, live, wheelNavigation = false, editing = false, resume = null, assetURL = null) {
     if (!live) {
       const card = document.createElement("div");
       card.className = "component-card";
@@ -382,21 +386,36 @@ const StudioComponent = (() => {
       params +
       setup +
       wheelBridge + (editing ? ";("+editorZoomEvents.toString()+")();("+editorFrameEvents.toString()+")();" : "");
-    frame.srcdoc =
+    const head =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +
       policy +
       '"><style>html,body{margin:0;width:100%;height:100%}</style><script>' +
-      bridge +
-      "<\/script>" +
-      obj.html;
+      bridge + "<\/script>";
     const state = { ready: false, pending: [], mode, manual:!!resume?.manual, local };
     channels.set(frame, state);
-    frame.addEventListener("load", () => {
+    const ready = () => {
       state.ready = true;
       if (mode === "auto" && obj.entryAction)
         frame.contentWindow?.postMessage({type:"studio-action", action:obj.entryAction, entry:true}, "*");
       for (const action of state.pending.splice(0)) send(frame, action);
-    });
+    };
+    if (obj.dependencies?.length) {
+      // Ignore the initial about:blank load. Only the real child can accept actions.
+      state.librariesReady = ready;
+      StudioLibraries.scripts(obj.dependencies, assetURL).then(scripts=>{
+        frame.srcdoc = head + scripts +
+          '<script>addEventListener("load",()=>parent.postMessage({type:"studio-libraries-ready"},"*"),{once:true})<\/script>' +
+          obj.html;
+      }).catch(()=>{
+        state.pending.length=0;
+        state.manual=true;
+        frame.dataset.resourceError="true";
+        frame.srcdoc='<meta charset=utf-8><p role="alert" style="font:18px system-ui;color:#92360d">离线资源缺失或校验失败，请用原始文稿重新导出。</p>';
+      });
+    } else {
+      frame.srcdoc = head + obj.html;
+      frame.addEventListener("load",ready);
+    }
     return frame;
   }
   function send(frame, action) {

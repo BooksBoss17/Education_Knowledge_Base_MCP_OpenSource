@@ -11,11 +11,29 @@ from pathlib import Path
 from deck import Conflict, apply_edits, asset_ids, check, uid, validate
 from authoring import animation_review, check_reply_scope
 import session_link
+import agent_activity
 import web_cache
 import document_history
 import workspace_connections
 import model_profiles
+import component_resources as libraries
 from equations import normalize, normalize_object
+
+
+ASSET_MIMES = frozenset({
+    "application/octet-stream", "image/png", "image/jpeg", "image/webp", "image/gif",
+    "video/mp4", "video/webm", "audio/mpeg", "audio/wav", "audio/ogg",
+})
+
+
+# A verified import or a "locate file" result is never evidence of authorship.
+# Use the same joins for the confirmation and the write-locked recheck.
+_HOME_FILES = """
+    LEFT JOIN source_locations s ON s.deck=d.id
+    LEFT JOIN working_files w ON w.deck=d.id AND w.path=s.path COLLATE BINARY
+    LEFT JOIN generated_outputs g ON g.path=w.path AND g.digest=w.digest
+        AND (lower(s.path) LIKE '%.htmlppt' OR lower(s.path) LIKE '%.html')
+"""
 
 
 def dump(value):
@@ -64,7 +82,17 @@ class Store:
             CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,deck TEXT,context TEXT,message TEXT,state TEXT,reply TEXT);
             CREATE TABLE IF NOT EXISTS workspace_options(name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE, opened_ms INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS pinned_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE);
+            CREATE TRIGGER IF NOT EXISTS remove_deck_pin AFTER DELETE ON decks BEGIN
+                DELETE FROM pinned_decks WHERE deck=OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS opened_sources(fingerprint TEXT PRIMARY KEY, deck TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ppt_conversion_folder(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ppt_origins(deck TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE);
+            CREATE TRIGGER IF NOT EXISTS forget_ppt_origin AFTER DELETE ON decks BEGIN
+                DELETE FROM ppt_origins WHERE deck=OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 digest TEXT NOT NULL);
@@ -121,6 +149,21 @@ class Store:
             db.executescript(document_history.SCHEMA)
             db.executescript(workspace_connections.SCHEMA)
             db.executescript(model_profiles.SCHEMA)
+            agent_activity.initialize(db)
+            # Seed once from older releases' explicit conversion / Save As
+            # records. Never grant deletion rights merely by reopening a file.
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generated_outputs'").fetchone():
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS generated_outputs(
+                    path TEXT PRIMARY KEY, digest TEXT NOT NULL)""")
+                db.execute("""INSERT OR IGNORE INTO generated_outputs(path,digest)
+                    SELECT w.path,w.digest FROM working_files w
+                    JOIN source_locations s ON s.deck=w.deck AND s.path=w.path COLLATE BINARY
+                    WHERE (lower(w.path) LIKE '%.htmlppt' OR lower(w.path) LIKE '%.html')
+                    AND NOT EXISTS(SELECT 1 FROM versions v WHERE v.deck=w.deck AND v.actor='重新打开原文件')
+                    AND (EXISTS(SELECT 1 FROM ppt_origins o WHERE o.deck=w.deck)
+                      OR EXISTS(SELECT 1 FROM document_event_ids i JOIN file_changes f ON f.seq=i.seq
+                                WHERE i.deck=w.deck AND f.action='另存为' AND f.detail=w.path))""")
 
     @contextmanager
     def db(self):
@@ -132,9 +175,45 @@ class Store:
         finally:
             db.close()
 
+    def home_preferences(self, changes=None):
+        """Home settings belong to the local library, never to a slide or a queue."""
+        with self.db() as db:
+            if changes is not None:
+                check(isinstance(changes, dict) and changes.keys() <= {"list", "pptMode", "pptEngine", "pptLocalVideo"}, "无效的主页设置")
+                if "list" in changes:
+                    check(type(changes["list"]) is bool, "列表设置无效")
+                if "pptLocalVideo" in changes:
+                    check(type(changes["pptLocalVideo"]) is bool,"同目录视频设置无效")
+                if "pptEngine" in changes:
+                    check(changes["pptEngine"] in ("native","wps"), "请选择可页原生或 WPS 兼容转换")
+                if "pptMode" in changes:
+                    check(changes["pptMode"] in ("auto", "serial", "parallel"), "请选择自动、串行或并行")
+                if "list" in changes:
+                    db.execute("INSERT OR REPLACE INTO workspace_options VALUES('home_list',?)", (changes["list"],))
+                if "pptMode" in changes:
+                    # Previous versions used a boolean. Keep both explicit choices intact.
+                    if changes["pptMode"] == "auto":
+                        db.execute("DELETE FROM workspace_options WHERE name='ppt_parallel'")
+                    else:
+                        db.execute("INSERT OR REPLACE INTO workspace_options VALUES('ppt_parallel',?)",
+                                   (changes["pptMode"] == "parallel",))
+                if "pptEngine" in changes:
+                    db.execute("INSERT OR REPLACE INTO workspace_options VALUES('ppt_wps',?)",
+                               (changes["pptEngine"] == "wps",))
+                if "pptLocalVideo" in changes:
+                    db.execute("INSERT OR REPLACE INTO workspace_options VALUES('ppt_local_video',?)",
+                               (changes["pptLocalVideo"],))
+            rows = dict(db.execute("SELECT name,enabled FROM workspace_options WHERE name IN "
+                                   "('home_list','ppt_parallel','ppt_wps','ppt_local_video')"))
+        return {"list": bool(rows.get("home_list")),
+                "pptEngine": "wps" if rows.get("ppt_wps") == 1 else "native",
+                "pptLocalVideo": rows.get("ppt_local_video") == 1,
+                "pptMode": "auto" if "ppt_parallel" not in rows else
+                           "parallel" if rows["ppt_parallel"] == 1 else "serial"}
+
     def workspace_options(self, changes=None, *, connection=None):
         options = {"grid": True, "compact": False, "liveComponents": True,
-                   "sendSelection": True, "holdEnterToCancel": True}
+                   "sendSelection": True, "holdEnterToCancel": True, **agent_activity.PREFERENCES}
         widths = {"railWidth", "panelWidth"}
         with (self.db() if connection is None else nullcontext(connection)) as db:
             if changes is not None:
@@ -150,26 +229,11 @@ class Store:
                     options[name] = enabled
         return options
 
-    def asset(self, mime, content):
-        check(
-            mime
-            in {
-                "application/octet-stream",
-                "image/png",
-                "image/jpeg",
-                "image/webp",
-                "image/gif",
-                "video/mp4",
-                "video/webm",
-                "audio/mpeg",
-                "audio/wav",
-                "audio/ogg",
-            },
-            "不支持的素材格式",
-        )
+    def asset(self, mime, content, *, connection=None):
+        check(mime in ASSET_MIMES, "不支持的素材格式")
         check(0 < len(content) <= 256 * 1024**2, "素材大小无效")
         key = hashlib.sha256(content).hexdigest()
-        with self.db() as db:
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             db.execute(
                 "INSERT OR IGNORE INTO assets VALUES(?,?,?)", (key, mime, content)
             )
@@ -182,6 +246,15 @@ class Store:
                 db.execute("SELECT 1 FROM assets WHERE id=?", (key,)).fetchone(),
                 "找不到素材 " + key,
             )
+
+    def attach_libraries(self, db, deck):
+        for digest, ref in libraries.references(deck).items():
+            stored = db.execute("SELECT mime,content FROM assets WHERE id=?", (digest,)).fetchone()
+            if stored is None:
+                self.asset(libraries.MIME, libraries.resource_bytes(ref), connection=db)
+            else:
+                check(stored[0] == libraries.MIME and hashlib.sha256(stored[1]).hexdigest() == digest,
+                      "库内离线资源损坏：" + ref["id"])
 
     def source_deck(self, fingerprint):
         with self.db() as db:
@@ -206,7 +279,7 @@ class Store:
               AND NOT EXISTS(SELECT 1 FROM editor_room_leases WHERE deck=d.id AND seen>?)
               AND NOT EXISTS(SELECT 1 FROM session_links WHERE deck=d.id AND state IN ('pairing','bound'))
               AND NOT EXISTS(SELECT 1 FROM api_model_presence WHERE deck=d.id AND expires>?)
-              AND NOT EXISTS(SELECT 1 FROM feedback WHERE deck=d.id AND state='pending')
+              AND NOT EXISTS(SELECT 1 FROM feedback WHERE deck=d.id AND state IN ('pending','scheduled'))
             """, (fingerprint, key, time.time()-180, time.time())).fetchone()
         return bool(row and row["png"].startswith(b"\x89PNG\r\n\x1a\n")
                     and int.from_bytes(row["png"][16:20], "big")==1920)
@@ -221,7 +294,8 @@ class Store:
         with self.db() as db:
             # Conversion runs outside the write transaction. A second window
             # may have opened, edited or removed this document in the meantime.
-            db.execute("BEGIN IMMEDIATE")
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
             if not row or row["deck"] != key:
                 raise Conflict("原导入记录已变更，请重新打开 PPT")
@@ -245,24 +319,39 @@ class Store:
         return key
 
     def initialize_home(self, example_factory):
+        # Never bind the installer-owned file as an editable source. The copy,
+        # its assets and the first-run marker must commit or roll back together.
         with self.db() as db:
+            if db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone():
+                return
             db.execute("BEGIN IMMEDIATE")
-            if (not db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() and
-                    not db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone()):
-                deck = example_factory()
-                validate(deck)
-                self.verify_assets(db, deck)
-                self.insert_deck(db, deck, "内置示例")
-            db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)")
+            if not db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount:
+                return
+            if (db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() or
+                    db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone()):
+                return
+            sample = example_factory()
+            deck = sample.get("deck", sample)
+            validate(deck)
+            if "deck" in sample:
+                from portable import decode_assets
+                for mime, data in decode_assets(sample["assets"]):
+                    self.asset(mime, data, connection=db)
+            self.verify_assets(db, deck)
+            self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
 
     def create(self, deck, fingerprint=None, *, actor="导入"):
+        if deck.get("format") == "classpage/1":
+            libraries.bind(deck, "classpage/1")
         validate(deck)
         with self.db() as db:
             if fingerprint:
-                db.execute("BEGIN IMMEDIATE")
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
                 existing = db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
                 if existing:
                     return existing["deck"]
+            self.attach_libraries(db, deck)
             self.verify_assets(db, deck)
             key = self.insert_deck(db, deck, actor)
             if fingerprint:
@@ -279,16 +368,20 @@ class Store:
 
     def home_items(self):
         with self.db() as db:
-            return [dict(row) for row in db.execute("""
+            return [dict(row) for row in db.execute(f"""
                 SELECT d.id, d.revision, json_extract(v.body,'$.title') AS title,
                        json_array_length(v.body,'$.order') AS pages, h.opened_ms,
+                       (h.opened_ms IS NULL AND v.actor='内置教程' AND v.revision=0) AS unread_guide,
+                       coalesce(pin.seq,0) AS pin_order,
                        d.rowid AS created_order, v.rowid AS modified_order,
-                       m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden, s.path AS source_path
+                       m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden,
+                       s.path AS source_path, g.digest AS recycle_digest
                   FROM decks d JOIN versions v ON v.deck=d.id AND v.revision=d.revision
                   LEFT JOIN opened_decks h ON h.deck=d.id
+                  LEFT JOIN pinned_decks pin ON pin.deck=d.id
                   LEFT JOIN deck_listing m ON m.deck=d.id
-                  LEFT JOIN source_locations s ON s.deck=d.id
-                 ORDER BY h.seq DESC, d.rowid DESC
+                  {_HOME_FILES}
+                 ORDER BY pin.seq DESC, h.seq DESC, d.rowid DESC
             """)]
 
     def remember_source(self, key, path):
@@ -397,28 +490,31 @@ class Store:
         db.execute("DELETE FROM decks WHERE id=?", (key,))
 
     def delete_files(self, items):
-        from recycle import verify_source, recycle_file
+        from recycle import verify_output, recycle_file
         prepared = []
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for item in items:
                 key = item["id"]
-                row = db.execute("""SELECT d.revision,s.path FROM decks d LEFT JOIN source_locations s ON s.deck=d.id
+                row = db.execute(f"""SELECT d.revision,s.path,g.digest FROM decks d {_HOME_FILES}
                                     WHERE d.id=?""", (key,)).fetchone()
                 if not row:
                     continue
-                if row["revision"] != item["base"] or row["path"] != item["source_path"]:
-                    raise Conflict("幻灯片或原文件位置已变化，请刷新后重新确认")
-                path = Path(row["path"]) if row["path"] else None
+                if (row["revision"] != item["base"] or row["path"] != item["source_path"]
+                        or item.get("recycle_digest", row["digest"]) != row["digest"]):
+                    raise Conflict("幻灯片或关联文件已变化，请刷新后重新确认")
+                # Protected originals never reach filesystem operations, even
+                # when the old record points at a missing or inaccessible PPT.
+                path = Path(row["path"]) if row["digest"] else None
                 stamp = None
                 if path:
                     try:
-                        stamp = path.stat()
+                        stamp = path.lstat()
                     except FileNotFoundError:
                         pass
                     if stamp is not None:
                         fingerprints = {r[0] for r in db.execute("SELECT fingerprint FROM opened_sources WHERE deck=?", (key,))}
-                        verify_source(path, fingerprints)
+                        verify_output(path, row["digest"], fingerprints)
                 prepared.append((key,item["base"],path,stamp))
             # All conflicts and fingerprints have been checked before touching a source.
             # On a shell error commit only preceding successful entries; the rest can be retried.
@@ -426,21 +522,27 @@ class Store:
             for index,(key,base,path,stamp) in enumerate(prepared):
                 if path and path not in recycled:
                     try:
-                        current = path.stat() if path.exists() else None
+                        try:
+                            current = path.lstat()
+                        except FileNotFoundError:
+                            current = None
                         if ((current is None) != (stamp is None) or current and
-                                (current.st_ino,current.st_size,current.st_mtime_ns) != (stamp.st_ino,stamp.st_size,stamp.st_mtime_ns)):
-                            raise ValueError("待删除的原文件已变化：" + str(path))
+                                (current.st_dev,current.st_ino,current.st_size,current.st_mtime_ns) !=
+                                (stamp.st_dev,stamp.st_ino,stamp.st_size,stamp.st_mtime_ns)):
+                            raise ValueError("待回收的生成文件已变化：" + str(path))
                         if current:
                             recycle_file(path)
                             recycled.add(path)
                             self.log_change(db,key,"移入回收站",str(path))
+                        db.execute("DELETE FROM generated_outputs WHERE path=?", (str(path),))
                     except (OSError, ValueError) as error:
                         db.commit()
                         raise ValueError(f"已处理 {index} 份，其余保留。{error}") from error
                 self._delete_record(db, key, base)
+        return {"removed": len(prepared), "recycled": len(recycled)}
 
     def manage_items(self, action, items):
-        check(action in ("delete", "hide", "show") and isinstance(items, list) and items, "请选择幻灯片")
+        check(action in ("delete", "hide", "show", "pin", "unpin") and isinstance(items, list) and items, "请选择幻灯片")
         if action == "delete":
             return self.delete_files(items)
         with self.db() as db:
@@ -450,6 +552,12 @@ class Store:
                 row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
                 if not row:
                     raise Conflict("幻灯片已删除，请刷新列表")
+                if action in ("pin", "unpin"):
+                    sql = ("INSERT OR IGNORE INTO pinned_decks(deck) VALUES (?)" if action == "pin"
+                           else "DELETE FROM pinned_decks WHERE deck=?")
+                    if db.execute(sql, (key,)).rowcount:
+                        self.log_change(db, key, "置顶" if action == "pin" else "取消置顶")
+                    continue
                 if db.execute("""INSERT INTO deck_listing(deck,hidden) VALUES (?,?)
                     ON CONFLICT(deck) DO UPDATE SET hidden=excluded.hidden WHERE hidden!=excluded.hidden""",
                               (key, action=="hide")).rowcount:
@@ -545,7 +653,7 @@ class Store:
             return {"revision":meta["revision"], "position":len(undo),
                     "steps":["本次起点", *(labels[v] for v in revisions)]}
 
-    def transact(self, key, cmd, *, connection=None, authored=False):
+    def transact(self, key, cmd, *, connection=None, authored=False, deferred=False):
         op = cmd["op"]
         req = cmd["request"]
         check(isinstance(req, str) and 0 < len(req) <= 100, "缺少请求 ID")
@@ -596,6 +704,7 @@ class Store:
                             break
                     if review:
                         result["animationReview"] = review[:20]
+                self.attach_libraries(db, cur)
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
                 redo.clear()
@@ -663,10 +772,11 @@ class Store:
                         key,
                         dump({**ctx, "base": base}),
                         cmd["message"],
-                        "pending",
+                        "scheduled" if deferred else "pending",
                         "",
                     ),
                 )
+                agent_activity.enqueue(db, key, fid, ctx, phase="scheduled" if deferred else "queued")
                 result["feedbackId"] = fid
             elif op not in {"reply", "clarify", "retry_note"}:
                 raise ValueError("未知命令")
@@ -697,6 +807,8 @@ class Store:
                 "UPDATE decks SET revision=?,undo=?,redo=? WHERE id=?",
                 (rev + 1, dump(undo), dump(redo), key),
             )
+            if "feedbackId" in cmd:
+                agent_activity.finish_feedback(db, key, cmd, rev + 1)
             result["revision"] = rev + 1
             db.execute(
                 "INSERT INTO requests VALUES(?,?,?,?)", (key, req, packed, dump(result))
@@ -711,7 +823,12 @@ class Store:
     @staticmethod
     def pack_deck(db, deck):
         assets = {}
-        for aid in asset_ids(deck):
+        refs = libraries.references(deck)
+        for aid in sorted(asset_ids(deck)):
             r = db.execute("SELECT mime,content FROM assets WHERE id=?", (aid,)).fetchone()
+            check(r, "缺少离线资源或素材：" + aid)
+            if aid in refs:
+                check(r[0] == libraries.MIME and hashlib.sha256(r[1]).hexdigest() == aid,
+                      "无法导出，离线资源损坏：" + refs[aid]["id"])
             assets[aid] = f"data:{r[0]};base64," + base64.b64encode(r[1]).decode()
         return {"deck": deck, "assets": assets}

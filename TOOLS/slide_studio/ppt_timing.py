@@ -8,7 +8,25 @@ TAG = lambda node: node.tag.rsplit("}", 1)[-1]
 TRIGGERS = {"clickEffect":"click", "withEffect":"with", "afterEffect":"after"}
 FALLBACK = {"entr":"in-Fade","exit":"out-Fade","emph":"accent-GrowShrink",
             "path":"path-PathRight","mediacall":"media-MediaPlay","verb":"appear"}
-EMPH = {1:"ChangeFillColor", 3:"ChangeFontColor", 6:"GrowShrink", 8:"Spin", 9:"Transparency"}
+# File preset IDs diverge from MsoAnimEffect after GrowAndTurn.
+FILE_PRESETS = {34:32,35:33,37:34,38:35,39:36,40:37,41:38,42:39,43:40,45:41,
+                47:42,48:43,49:44,50:45,51:46,52:47,53:48,54:49,55:50,56:51,58:53}
+EMPH = {1:"ChangeFillColor",2:"ChangeFont",3:"ChangeFontColor",4:"ChangeFontSize",5:"ChangeFontStyle",
+        6:"GrowShrink",7:"ChangeLineColor",8:"Spin",9:"Transparency",10:"BoldFlash",
+        14:"Blast",15:"BoldReveal",16:"BrushOnColor",18:"BrushOnUnderline",19:"ColorBlend",
+        20:"ColorWave",21:"ComplementaryColor",22:"ComplementaryColor2",23:"ContrastingColor",
+        24:"Darken",25:"Desaturate",26:"FlashBulb",27:"Flicker",28:"GrowWithColor",
+        30:"Lighten",31:"StyleEmphasis",32:"Teeter",33:"VerticalGrow",34:"Wave",35:"Flicker"}
+
+
+def motion_preset(code, is_exit):
+    effect=code if code<=31 else FILE_PRESETS.get(code)
+    return NATIVE_EFFECT.get((effect,is_exit)) if effect is not None else None
+
+
+def direction_for(subtype):
+    return {1:1,2:2,4:3,8:4,9:6,3:7,6:8,12:9}.get(subtype)
+
 
 
 def seconds(value, default, limit):
@@ -17,6 +35,23 @@ def seconds(value, default, limit):
         return min(limit, max(0, n)) if isfinite(n) else default
     except (ValueError, TypeError):
         return default
+
+
+def behavior_span(node, children, step):
+    """The span of simultaneous Office behaviors includes their local start times."""
+    spans=[]
+    for child in children.findall(".//{*}cTn[@dur]"):
+        start=child.find("./{*}stCondLst/{*}cond")
+        at=seconds(start.get("delay"),0,120) if start is not None else 0
+        value=seconds(child.get("dur"),0,86400)
+        if child.get("autoRev") in ("1","true"):value*=2
+        spans.append(at+value)
+        if step["effect"] in ("in-Appear","out-Appear","out-Disappear") and at:
+            step["pptShowAt"]=min(at,20)
+    duration=seconds(node.get("dur"),max(spans,default=.5),86400)
+    if duration>20 and step["effect"].startswith("media-"):
+        step["pptMediaDuration"]=round(duration,3)
+    step["duration"]=min(20,round(duration,3))
 
 
 def effects(container):
@@ -106,6 +141,12 @@ def restore(xml, slide, page):
                     if key in slide["elements"]: click_target=key
         for node,children in effects(seq):
             cls=node.get("presetClass")
+            if not cls and TAG(children) in ("audio","video"):
+                # A media existence/visibility node is not a user-triggered entrance.
+                cond=node.find("./{*}stCondLst/{*}cond")
+                if cond is None or cond.get("delay")=="indefinite":
+                    continue
+                cls="mediacall"
             ids=dict.fromkeys(t.get("spid") for t in children.findall(".//{*}tgtEl/{*}spTgt"))
             joined=set()
             for group_id in list(ids):
@@ -131,13 +172,17 @@ def restore(xml, slide, page):
                 if paragraph is not None and all(paragraph.get(k,"").isdecimal() for k in ("st","end")):
                     first,last=int(paragraph.get("st")),int(paragraph.get("end"))
                     boxes=slide["elements"][target].get("pptUnits",{}).get("paragraph",[])
-                    if 0<=first<=last<len(boxes):
+                    rich=slide["elements"][target].get("richText",{}).get("paragraphs",[])
+                    if 0<=first<=last<max(len(boxes),len(rich)):
                         extra["pptParagraph"]=[first,last]
                 expected=None
                 if cls in ("entr","exit") and preset.isdecimal() and int(preset)<=64:
-                    expected=NATIVE_EFFECT.get((int(preset),cls=="exit"))
+                    expected=motion_preset(int(preset),cls=="exit")
                 if cls=="emph" and preset.isdecimal() and int(preset) in EMPH:
                     expected="accent-"+EMPH[int(preset)]
+                if cls in ("entr","exit") and not original and node.get("presetSubtype","").isdecimal():
+                    direction=direction_for(int(node.get("presetSubtype")))
+                    if direction:extra["direction"]=direction
                 if seq_type=="mainSeq" and available[target]:
                     queue=available[target]
                     index=queue[0] if target in aligned else next((i for i in queue if original[i]["effect"]==expected),None)
@@ -168,10 +213,9 @@ def restore(xml, slide, page):
                 step.update(extra)
                 if sid in joined: step["trigger"]="with"
                 cond=node.find("./{*}stCondLst/{*}cond")
-                if cond is not None:
+                if cond is not None and sid not in joined:
                     step["delay"]=seconds(cond.get("delay"),0,120)
-                durations=[seconds(t.get("dur"),0,20) for t in children.findall(".//{*}cTn[@dur]")]
-                step["duration"]=seconds(node.get("dur"),max(durations,default=.5),20)
+                behavior_span(node,children,step)
                 path=children if TAG(children)=="animMotion" else children.find(".//{*}animMotion")
                 if path is not None and valid_path(path.get("path","")):
                     step.update(effect="custom-path",path=path.get("path"))

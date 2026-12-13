@@ -52,6 +52,7 @@ body {
   overflow-wrap: anywhere;
 }
 .visual > img,
+.visual > .keyed-image,
 .visual > video,
 .visual > audio {
   display: block;
@@ -76,7 +77,12 @@ body {
 }
 .ppt-text { overflow: visible; }
 .ppt-paragraph { transform-box: fill-box; transform-origin: center; }
+.visual > .ppt-drawing { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
 .visual.rt-host { position:relative; overflow:visible; }
+.rt-bullet::before { content:attr(data-bullet); color:var(--ppt-bullet); padding-right:.28em;
+  font-family:var(--ppt-bullet-family,inherit); font-size:var(--ppt-bullet-size,inherit); }
+.rt-bullet-indent::before { display:inline-block; width:var(--ppt-bullet-width); padding-right:0; text-indent:0; }
+.rt-presentation { font-kerning:normal; }
 .rt-body { position:absolute; top:0; left:0; width:100%; transform-origin:top left; overflow-wrap:anywhere; }
 .rt-ink { display:flex; flex-direction:column; justify-content:space-between; }
 .rt-ink:has(> :only-child) { justify-content:center; }

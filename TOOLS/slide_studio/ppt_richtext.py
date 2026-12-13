@@ -432,3 +432,4 @@ def hydrate(db,key,deck):
                     attach_body(obj,shape[0],legacy=True,theme=shape[1])
     except (OSError,ET.ParseError,KeyError,ValueError,BadZipFile,RuntimeError):
         return
+

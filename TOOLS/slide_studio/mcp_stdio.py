@@ -45,7 +45,7 @@ TOOLS = {
                   "properties":{"path":{"type":"array","items":STR},"value":{"description":"原生 JSON 值，保留对象、数组和数字类型"},"remove":{"type":"boolean"}},
                   "required":["path"]}}}, ["credential","feedback_id","reply"]),
     ),
-    "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
+    "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions, templates or resources. Use section=resources for offline component libraries; optional name returns API usage. Declare dependencies on a component by name. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
     "library": ("List locally editable presentations.", props({}, [])),
     "inspect": (
         "Inspect page list or a single slide, stable object IDs, ordered steps and revision.",
@@ -53,7 +53,7 @@ TOOLS = {
     ),
     "create": ("用可页创建幻灯片。按返回的真实画布和创作指引设计，自动判断每个组件由谁控制，普通信息保持可编辑。Optional width and height are canvas units.", props({"title": STR, "width":{"type":"number","minimum":20,"maximum":10000}, "height":{"type":"number","minimum":20,"maximum":10000}}, ["title"])),
     "import": (
-        "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
+        "Import a local PPT/PPTX (native conversion by default, optional WPS compatibility), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
         props({"path": STR}, ["path"]),
     ),
     "feedback": (
@@ -73,7 +73,7 @@ TOOLS = {
         props({"id": STR, "directory": STR}, ["id", "directory"]),
     ),
     "snapshot": (
-        "Render a page in editing view, at a playback step, or return its original WPS reference. Returns a PNG.",
+        "Render a page in editing view, at a playback step, or return its original reference when present. Returns a PNG.",
         props(
             {
                 "id": STR,
@@ -133,6 +133,8 @@ def _wire_arguments(name, args):
     if not isinstance(data,dict):
         return args
     data=data.copy()
+    if data.get("op") == "task" and "total" in data:
+        data["total"] = scalar(data["total"])
     if "base" in data:
         data["base"]=scalar(data["base"])
     if isinstance(data.get("edits"),list):
@@ -206,10 +208,10 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.9.0",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.8.0",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
-                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}
+                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide. For live multi-step work use studio_edit(id,command) with op='task': action='begin' with unique request gives taskId (for paired work use the received feedbackId as taskId and include credential instead). Send action='progress' with taskId, slide and optional object/total, then action='step' with taskId, base, fresh request and edits per atomic step. Use returned revision as next base. Check action='status', stop on cancellation. End with action='finish' or 'fail' (paired work ends with studio_session_reply without repeating steps)."}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":

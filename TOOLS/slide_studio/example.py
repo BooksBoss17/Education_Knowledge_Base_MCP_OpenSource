@@ -1,5 +1,26 @@
-"""Starter presentation for a newly initialized slide library."""
+"""Bundled first-use guide and a lightweight sample for editor tests."""
+import hashlib
+import json
+
 from deck import add_element, blank, element, slide
+from portable import PackageReader, ROOT
+
+
+GUIDE = ROOT / "templates" / "可页上手指南.htmlppt"
+GUIDE_SHA256 = "2f845e900c44978a2698c8344fb53d4694abc00d462a6b8d69944a5151aec1e2"
+
+
+def guide_package():
+    """Read the shipped document as data, without opening it as a working file."""
+    raw = GUIDE.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != GUIDE_SHA256:
+        raise ValueError("可页上手指南校验失败")
+    reader = PackageReader()
+    reader.feed(raw.decode("utf-8-sig"))
+    reader.close()
+    if not reader.has_package:
+        raise ValueError("缺少内置教程文稿")
+    return json.loads("".join(reader.text))
 
 
 def example():

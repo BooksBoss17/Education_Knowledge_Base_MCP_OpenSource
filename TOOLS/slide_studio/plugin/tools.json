@@ -137,7 +137,7 @@
   },
   {
     "name": "studio_catalog",
-    "description": "Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.",
+    "description": "Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions, templates or resources. Use section=resources for offline component libraries; optional name returns API usage. Declare dependencies on a component by name. Supply a template name for its editable HTML and defaults. 查询单个资源时，可加 preview=cover 取预览图，或 preview=component 取可编辑组件示例。须传 section=resources 和 name。组件示例可传 id 以匹配文稿画布；直接把 component 作为对象值插入。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -149,6 +149,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "preview": {
+          "type": "string",
+          "enum": [
+            "cover",
+            "component"
+          ]
         }
       },
       "required": [],
@@ -212,18 +219,69 @@
   },
   {
     "name": "studio_import",
-    "description": "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
+    "description": "单份用 path，批量用 paths，二选一。PPT 和 PPTX 默认用可页原生转换，无需 WPS。单份还接受 HTMLPPT、HTML 或独立网页，导入不执行网页脚本。默认加入可页文稿库，单份返回 id。operation=convert 仅写 HTMLPPT，须给已有的工作区内 directory。批量仅接受 PPT 和 PPTX，以输入顺序返回 results，逐项检查 state、id 或 file。仅在用户确认原稿及同目录视频可信时设置 local_video=true。知识库正式入库仍使用 ppt-import 的成品检查、原件备份和发布步骤。",
     "inputSchema": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "path": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "description": "单份原件。相对路径从知识库工作区解析。"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "description": "一批 PPT 或 PPTX，不与 path 同传。"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "import",
+            "convert"
+          ],
+          "default": "import"
+        },
+        "directory": {
+          "type": "string",
+          "minLength": 1,
+          "description": "仅 operation=convert 使用。不能写到工作区以外。"
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "native",
+            "wps"
+          ],
+          "default": "native",
+          "description": "wps 须已安装本机 WPS 演示。"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "serial",
+            "parallel"
+          ],
+          "default": "auto",
+          "description": "自动按负载调度多份，串行逐页，并行按相邻双页。"
+        },
+        "local_video": {
+          "type": "boolean",
+          "default": false,
+          "description": "原生模式可显式补入同目录视频。默认关闭。"
+        },
+        "reuse": {
+          "type": "boolean",
+          "default": false,
+          "description": "加入库时复用同名同内容的 PPT 工作稿及已有编辑。默认创建独立副本。"
         }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
+      }
     }
   },
   {
@@ -244,7 +302,7 @@
   },
   {
     "name": "studio_edit",
-    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. 先想清动态能揭示什么、操作会改变什么结果，以及操作后按下一步该出现什么。按用途逐对象自主设计，尊重用户指定，形式、镜头和节奏自由。普通信息可用原生对象，变化或因果值得展示时可做动态。新 component 在顶层写 playbackMode。连续观看用 auto，按顺序推进用 step。两者按需选 localPlayback=pause/replay/basic(暂停和重播)/full(含倍速)，用 window.studioClock.now() 的秒数驱动画面，给右下角留位。直接试参数、输入或比较用 interactive，actions=[]。既要按步引导又能自由探索就用 hybrid，可自行判断。两种交互都可用 window.studioIntro(t=>draw(t)) 演示开场，t 为秒，返回 false 结束，手动接管会停止示范。操作后保留结果，下一步只推进尚未展示的内容，如同组文字。避免重复播放、空点击和自制翻页按钮。 组件 html 内嵌 HTML/CSS/JS、SVG、Canvas 或 WebGL，离线自包含。parameters 为标量，读 window.studioParams。仅 step 或 hybrid 声明 actions 字符串数组，用 addEventListener('studio-action',e=>... ) 按 e.detail 切换状态。幻灯片 steps 用 {target:对象ID,effect:'component',trigger:'click',action:已声明的名称,duration:0,delay:0}。分步用绝对状态。局部播放也支持在 CSS 动画元素上标 data-studio-motion。仅调播放节奏的自制按钮标 data-studio-transport。特殊手势调用 window.studioTakeControl()，自定开场计时器须监听 window.studioIntroSignal 的 abort 及时停止。跨页仍需保留比较结果时写 rememberState:true，在操作后调用 window.studioSaveState(精简的非敏感状态)，初始化读 window.studioInitialState。 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。",
+    "description": "Apply atomic commands. Read inspect beforehand. Supply command={op:'edit',actor,base,request,edits:[{path:['slides',slideId,'elements',objectId,'x'],value:42}]}. Use a fresh request ID per distinct command, reuse for retry. To resolve feedback include feedbackId and reply in the same edit. Animation arrays have target, effect (see studio_catalog or legacy effects), trigger (click/with/after), duration and delay in seconds. To undo/redo use op undo/redo and current base. 先想清动态能揭示什么、操作会改变什么结果，以及操作后按下一步该出现什么。按用途逐对象自主设计，尊重用户指定，形式、镜头和节奏自由。普通信息可用原生对象，变化或因果值得展示时可做动态。新 component 在顶层写 playbackMode。连续观看用 auto，按顺序推进用 step。两者按需选 localPlayback=pause/replay/basic(暂停和重播)/full(含倍速)，用 window.studioClock.now() 的秒数驱动画面，给右下角留位。直接试参数、输入或比较用 interactive，actions=[]。既要按步引导又能自由探索就用 hybrid，可自行判断。两种交互都可用 window.studioIntro(t=>draw(t)) 演示开场，t 为秒，返回 false 结束，手动接管会停止示范。操作后保留结果，下一步只推进尚未展示的内容，如同组文字。避免重复播放、空点击和自制翻页按钮。 组件 html 内嵌 HTML/CSS/JS、SVG、Canvas 或 WebGL，离线自包含。parameters 为标量，读 window.studioParams。仅 step 或 hybrid 声明 actions 字符串数组，用 addEventListener('studio-action',e=>... ) 按 e.detail 切换状态。幻灯片 steps 用 {target:对象ID,effect:'component',trigger:'click',action:已声明的名称,duration:0,delay:0}。分步用绝对状态。局部播放也支持在 CSS 动画元素上标 data-studio-motion。仅调播放节奏的自制按钮标 data-studio-transport。特殊手势调用 window.studioTakeControl()，自定开场计时器须监听 window.studioIntroSignal 的 abort 及时停止。跨页仍需保留比较结果时写 rememberState:true，在操作后调用 window.studioSaveState(精简的非敏感状态)，初始化读 window.studioInitialState。 所有面向观众展示的数学公式必须以 OMML 为源。页面用 type='formula' 和 omml（Office Math XML），在 m:oMath 根元素声明 xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"；分式用 m:f，内含 m:num 与 m:den，显示上下分子分母。不要用普通文本、斜杠文本、LaTeX 字面量、图片或手绘线代替公式。互动组件内静态公式用 <script type=\"application/omml+xml\"> 放置 OMML，动态公式可用 window.studioFormula(omml) 创建显示节点。计算逻辑照常使用 JavaScript。 多步修改用 command.op=task。未配对时以 action=begin 和唯一 request 开始。配对后使用收到的 feedbackId 作为 taskId，并提供 credential。先 progress（slide，可带 object、total），再 step（base、唯一 request、edits），用返回的 revision 继续。status 查状态，被打断立即停止。未配对时 finish 或 fail，配对时以 studio_session_reply 收尾，勿重复提交步骤。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -311,7 +369,7 @@
   },
   {
     "name": "studio_snapshot",
-    "description": "Render a page in editing view, at a playback step, or return its original WPS reference. Returns a PNG.",
+    "description": "Render a page in editing view, at a playback step, or return its original reference when present. Returns a PNG.",
     "inputSchema": {
       "type": "object",
       "properties": {

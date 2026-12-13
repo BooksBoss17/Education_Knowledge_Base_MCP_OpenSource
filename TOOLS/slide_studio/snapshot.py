@@ -9,7 +9,7 @@ import json
 from functools import lru_cache
 from threading import Lock
 
-from deck import asset_ids, blank, check
+from deck import blank, check
 from portable import ROOT
 from motion import player_script
 from store import dump
@@ -30,13 +30,8 @@ def snapshot(store, id, slide, step=None, reference=False, revision=None):
                 "SELECT content FROM assets WHERE id=?", (page["reference"],)
             ).fetchone()[0]
     deck.update(order=[slide], slides={slide: page})
-    assets = {}
     with store.db() as db:
-        for key in asset_ids(deck):
-            row = db.execute(
-                "SELECT mime,content FROM assets WHERE id=?", (key,)
-            ).fetchone()
-            assets[key] = f"data:{row[0]};base64," + base64.b64encode(row[1]).decode()
+        assets = store.pack_deck(db, deck)["assets"]
     width = 1200
     return render_image(deck,assets,step,width,round(width * deck["height"] / deck["width"]))
 
@@ -51,13 +46,19 @@ def component_poster(store, key, page, target, revision):
     check(obj["type"]=="component","请选择互动组件")
     actions=obj.get("actions",[])
     start=next((a for a in actions if a.lower() in {"play","start","播放","启动","开始"}),None)
+    refs = obj.get("dependencies", [])
+    assets = {}
+    if refs:
+        subset = {"slides":{"p":{"elements":{"obj":{"dependencies":refs}}}}}
+        with store.db() as db:
+            assets = store.pack_deck(db, subset)["assets"]
     with poster_lock:
         return render_poster(obj["html"],dump(obj.get("parameters",{})),obj["w"],obj["h"],
-                             doc["slides"][page]["background"],start)
+                             doc["slides"][page]["background"],start,dump(refs),tuple(assets.items()))
 
 
 @lru_cache(maxsize=8)
-def render_poster(html, parameters, width, height, background, start):
+def render_poster(html, parameters, width, height, background, start, refs="[]", assets=()):
     deck = blank("组件预览")
     deck.update(width=width,height=height)
     page = deck["slides"]["p1"]
@@ -66,7 +67,9 @@ def render_poster(html, parameters, width, height, background, start):
     scale=min(1.5,1000/max(width,height))
     if start:
         page["steps"]=[dict(target="preview",effect="component",action=start,trigger="with",duration=0,delay=0)]
-    return render_image(deck,{},0 if start else None,max(1,round(width*scale)),max(1,round(height*scale)),fixed_viewport=True)
+    if assets:
+        page["elements"]["preview"]["dependencies"] = json.loads(refs)
+    return render_image(deck,dict(assets),0 if start else None,max(1,round(width*scale)),max(1,round(height*scale)),fixed_viewport=True)
 
 
 def render_image(deck, assets, step, w, h, *, fixed_viewport=False):
@@ -96,7 +99,7 @@ def render_image(deck, assets, step, w, h, *, fixed_viewport=False):
             + player_script()
             + "</script><script>const [d,a,s]="
             + pack
-            + ";const p=d.slides[d.order[0]];Classpage.mount(c,d,p,k=>a[k],true);Classpage.fit(c,h,d);new ResizeObserver(()=>Classpage.fit(c,h,d)).observe(h);if(s!==null)Classpage.animate(c,p,s,true,true);</script>",
+            + ";globalThis.KeyeDeckFonts?.activate(d,k=>a[k]);const p=d.slides[d.order[0]];Classpage.mount(c,d,p,k=>a[k],true);Classpage.fit(c,h,d);new ResizeObserver(()=>Classpage.fit(c,h,d)).observe(h);if(s!==null)Classpage.animate(c,p,s,true,true);</script>",
             "utf8",
         )
         subprocess.run(
