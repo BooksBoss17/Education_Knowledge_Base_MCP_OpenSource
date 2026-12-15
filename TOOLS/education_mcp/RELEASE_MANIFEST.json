@@ -38,7 +38,7 @@
     "retrieval_jobs.py": "0ac9a85a7a8f46529d0eb2684dab2fff76d8e9fb7ef431d9a09642bbd5c79c84"
   },
   "skill_files": {
-    "SKILLS/education-import-orchestrator/SKILL.md": "4d51bd4678f29d1925b8bbb34d2fb1ff1c3bced351d0655494e50a072f279512",
+    "SKILLS/education-import-orchestrator/SKILL.md": "0ffbf4e7a6dc36f2e40e972ec7145808f71366c2a09978fc74b610ce6e23449f",
     "SKILLS/lesson-plan-import/SKILL.md": "5a5dca5d594f97b89bfec2b949a7ff30cabe545fb57d36e2dd8ccdd5feb39f75",
     "SKILLS/lesson-plan-import/agents/openai.yaml": "efdf533c8ba3eb8f4740fd41306af398186482ebece86d9bb665e426ca0eb63f",
     "SKILLS/lesson-plan-import/references/FORMAT.md": "57849afbbc7b745e801d41b787a4d203f43bc92c72cc59f21e37e39528082a85",
@@ -48,7 +48,7 @@
     "SKILLS/education-import-orchestrator/references/dispatch.md": "b9fba99afab5b491917f0ce5bf66d6fa39cc9c97e58329b764c19944858588c5",
     "SKILLS/textbook-import/SKILL.md": "f02dcad5588600f44fe0245da92da3243c5fcc8a3b21d7360d2db60f4a184c30",
     "SKILLS/curriculum-research-import/scripts/organize.py": "fda56fe12a2e6d38efb34025a0b68550d4060c7ebfd3f538681b96383e6dc020",
-    "SKILLS/knowledge-checklist-import/SKILL.md": "9895fe255ea3c0765da5d881b1ac1fea858190ec68e615ef1d029a7d9763ab3d",
+    "SKILLS/knowledge-checklist-import/SKILL.md": "039f05a991eda369475032983a10ceca6cf6eaee4da8e15d85956c508d1e7a0c",
     "SKILLS/ppt-import/scripts/archive_ppt.py": "17e798098dc586df00dfffb1b0c00cc005c2b6a01164f280e3c736729b2b6f29",
     "SKILLS/exercise-import/SKILL.md": "75a6f2e8e6960c4c0ddea412d57bb975d00e2646d8e863e581b537f71ebc9c0b",
     "SKILLS/ppt-import/SKILL.md": "67607a24c03ed15fd6097e8e1bde366a5bf21d42937ec97ebb4a1f6d6cf9dd96",

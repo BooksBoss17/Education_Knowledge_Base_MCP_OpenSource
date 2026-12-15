@@ -1,6 +1,6 @@
 ---
 name: education-import-orchestrator
-description: 主会话调度教育资料入库。接收单份或批量导入，按教材、教案、课程标准、教学视频等资料类型选择已接入的业务线路，安排 API 作业、子 agent 审查、断点接续和发布。
+description: 主会话调度教育资料入库。接收单份或批量导入，按教材、教案、知识清单、课程标准、教学视频等资料类型选择已接入的业务线路，安排 API 作业、子 agent 审查、断点接续和发布。
 ---
 
 # 教育资料导入调度
@@ -34,7 +34,7 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 | PDF 课程标准、评价体系、教学与考试研究资料 | BeMarkdown 转录，按原件校对与预览，使用业务 Skill 随附整理程序发布 | [课标与教学研究资料导入](../curriculum-research-import/SKILL.md) |
 | 已有教案、教学设计入库 | 教案脚本按 DOCX 原表预览整课、逐行回源、备份原件并按预览指纹发布 | [完整教案导入](../lesson-plan-import/SKILL.md) |
 | 试卷、作业、讲义拆题入库 | BeMarkdown 转录各原件，exercise_import 暂存、对账和发布 | [题目导入](../exercise-import/SKILL.md) |
-| 独立知识手册、考点总结、公式表 | BeMarkdown 转录，checklist_import 暂存、逐段审查和发布 | [知识清单导入](../knowledge-checklist-import/SKILL.md) |
+| 独立知识手册、考点总结、公式表及混合讲义的知识部分 | 复用核实的转录，checklist_import 按知识点重组图文、逐段核验和发布 | [知识清单导入](../knowledge-checklist-import/SKILL.md) |
 | 本地教学视频或 B 站教学视频 | 标题或作者先检索，BV 下载或接收本地文件；speech_transcribe 转写并按视频归档 | [教学视频导入](../instructional-video-import/SKILL.md) |
 | PPT/PPTX 入库 | 使用可页桌面版直转 HTMLPPT 和 HTML。只看两份成品的文字位置及 OMML，逐份通过即入库。跳过原稿比对、PDF 中转和放映审查。 | [PPT 导入](../ppt-import/SKILL.md) |
 | 教材 | 通过 textbook_import 完成审查、审批与发布 | [教材导入](../textbook-import/SKILL.md) |
@@ -44,6 +44,12 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 导入含系统知识梳理的讲义时，把同一 BeMarkdown job_id 交给题目和知识清单两条支线。分别保存 exercise_import 与 checklist_import 的 import_id、revision 和回执。知识审查可提前推进，发布时先对账讲义全文、原件和题库，再发布知识清单。两条支线均收到回执后计入完成。已有归档讲义补提清单时，直接以已发布的原件 SHA-256 接入知识支线。库存中含 ZIP 时按知识清单 Skill 的盘点步骤去重，再派发唯一原件。
 
 原生 DOCX 教案可在当前任务内调用教案脚本。先完成来源定位与预览，再按教案 Skill 审阅和回读最终回执。
+
+## 知识清单的交接与验收
+
+- 单份、批量和断点接续共用[知识清单导入](../knowledge-checklist-import/SKILL.md)的结构化审查。派工时交接原件指纹、草稿版本、章节范围、边界续段、图件与未决项。已转录或已保存逐页全文，只能说明有可核查的材料。按专题组织、按能独立理解的知识点审查后再发布。旧库只有全文时先查来源和活跃回执，避免重复建档。
+- 主会话对照最终预览确认全文区间、图文对应、条件和公式完整，每节脱离邻页仍能读懂。跨页内容指定同一写入者收口，留存已核范围、疑点和预览摘要。漏段、图义不清或只能靠猜测还原公式时退回相应草稿，继续其余可执行项。不要用复制 OCR、另写正式目录或跳过预览的方式补齐完成数。
+- 核对活跃回执与清单、专题文件及图片。无知识核对 `no_knowledge`。混合讲义分别核对两条支线。按下文交接索引，已发布但索引未就绪的资料单列跟踪，索引就绪再查正文命中与独立可读性。
 
 ## 调度 API 与子 agent
 
