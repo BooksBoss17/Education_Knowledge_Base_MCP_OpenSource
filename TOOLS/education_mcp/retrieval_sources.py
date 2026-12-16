@@ -47,8 +47,10 @@ def inside(root, relative):
 def source_root(ws, scope):
     return inside(ws, Path("KNOWLEDGE_BASE") / CATEGORIES[scope])
 
-def reader(path):
-    conn = sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=10)
+def reader(path, *, shareable=False):
+    # Only the large-WAL search pool leases handles to different threads, serially.
+    conn = sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=10,
+                           check_same_thread=not shareable)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only=ON")
     conn.execute("BEGIN")

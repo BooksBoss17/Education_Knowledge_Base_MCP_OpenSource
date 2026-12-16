@@ -62,13 +62,50 @@ try {
             [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tmp 'python.zip'),$prepared)
             Get-Package $archives[1] (Join-Path $prepared 'pyyaml.whl')
             [IO.File]::AppendAllText((Join-Path $prepared 'python313._pth'),[Environment]::NewLine+'pyyaml.whl'+[Environment]::NewLine)
-            & (Join-Path $prepared 'python.exe') -I -B -X utf8 -c "import yaml,sqlite3; assert yaml.__version__=='6.0.3'"
+            # A freshly extracted SQLite DLL may be briefly locked. Only retry
+            # module loading, never checksum verification or client registration.
+            $probe = @'
+import time, yaml
+assert yaml.__version__ == '6.0.3'
+for attempt in range(9):
+    try:
+        import sqlite3
+        break
+    except (ImportError, OSError):
+        if attempt == 8:
+            raise
+        time.sleep(0.25)
+with sqlite3.connect(':memory:') as db:
+    assert db.execute('select 1').fetchone() == (1,)
+db.close()
+'@
+            & (Join-Path $prepared 'python.exe') -I -B -X utf8 -c $probe
             if ($LASTEXITCODE -ne 0) { throw 'Private runtime check failed.' }
-            [IO.Directory]::Move($prepared,$runtime)
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    [IO.Directory]::Move($prepared,$runtime)
+                    break
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    if ($attempt -ge 8 -or (Test-Path -LiteralPath $runtime)) { throw }
+                    Start-Sleep -Milliseconds 250
+                }
+            }
         } finally {
             $target = [IO.Path]::GetFullPath($tmp)
-            if ([IO.Path]::GetDirectoryName($target) -eq $parent -and [IO.Path]::GetFileName($target) -like '.pending-*') {
-                Remove-Item -LiteralPath $target -Recurse -Force
+            if ([IO.Path]::GetDirectoryName($target) -eq $parent -and [IO.Path]::GetFileName($target) -match '^\.pending-[0-9a-f-]{36}$') {
+                for ($attempt = 0; $attempt -le 8; $attempt++) {
+                    if (!(Test-Path -LiteralPath $target)) { break }
+                    try {
+                        Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+                        break
+                    } catch {
+                        if ($attempt -eq 8) {
+                            [Console]::Error.WriteLine("Temporary runtime cleanup deferred: $target")
+                        } else {
+                            Start-Sleep -Milliseconds 250
+                        }
+                    }
+                }
             }
         }
     }

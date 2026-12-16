@@ -3,16 +3,75 @@ import base64
 import json
 import re
 import sqlite3
-from collections import defaultdict
-from contextlib import ExitStack,closing
+import threading
+from collections import OrderedDict,defaultdict
+from contextlib import ExitStack,closing,contextmanager
 from pathlib import Path
 
 from retrieval_index import CATEGORIES,FORMAT,index_root,scope_list,shard,tokens
 from retrieval_sources import IMAGE,VISUAL,digest,inside,reader,source_root
 import retrieval_vectors as vectors
 
+_WAL_MIN = 4 * 1024 * 1024
+_READER_IDLE = 60
+_readers = OrderedDict()
+_reader_lock = threading.Lock()
+
+
+def _discard(path, expected=None):
+    with _reader_lock:
+        entry = _readers.get(path)
+        if entry and (expected is None or expected is entry[2]):
+            _readers.pop(path)
+            entry[2].cancel()
+            entry[1].close()
+
+
+@contextmanager
+def _snapshot(path):
+    """Avoid repeated WAL recovery without keeping a read transaction open."""
+    stamp = vectors.file_stamp(path)
+    if (not stamp or not stamp[1] or stamp[1][2] < _WAL_MIN or not sqlite3.threadsafety
+            or not vectors._budget()):
+        _discard(path)
+        with closing(reader(path)) as db:
+            yield db
+        return
+    with _reader_lock:
+        item = _readers.pop(path,None)
+    db = None
+    if item:
+        old,conn,timer = item
+        timer.cancel()
+        if old == stamp:
+            db = conn
+        else:
+            conn.close()
+    try:
+        if db is None:
+            db = reader(path,shareable=True)
+        else:
+            db.execute("BEGIN")
+        yield db
+        db.rollback()
+        if vectors.file_stamp(path) == stamp:
+            with _reader_lock:
+                if path not in _readers and len(_readers)<2:
+                    try:
+                        timer = threading.Timer(_READER_IDLE,lambda: _discard(path,threading.current_thread()))
+                        timer.daemon = True
+                        timer.start()
+                    except (RuntimeError,MemoryError):
+                        return
+                    _readers[path] = (stamp,db,timer)
+                    db = None
+    finally:
+        if db is not None:
+            db.close()
+
 FILTERS={"kind","document","number","main_tag","has_image","tag_scope","edition","volume","audience"}
 MODES=["auto","lexical","semantic","hybrid"]
+DETAILS=["full","compact","preview"]
 SCOPE={"oneOf":[{"type":"string","enum":list(CATEGORIES)},{"type":"array","minItems":1,
        "uniqueItems":True,"items":{"type":"string","enum":list(CATEGORIES)}}]}
 def params(properties,required=()):
@@ -20,9 +79,11 @@ def params(properties,required=()):
 STRING={"type":"string"}
 VIEW={"enum":["stem","teacher"]}
 SCHEMAS=[
-    {"name":"knowledge_search","description":"Search the selected teaching categories. Return each question or whole document once. A document scores as its strongest matching chunk, with the chunk anchor and full material paths. Use filters.kind=curriculum_standard for official standards. Empty query accepts structured filters. Semantic/hybrid uses a prepared Qwen index.",
+    {"name":"knowledge_search","description":"Search selected categories. Each question or document appears once, ranked by its best chunk. For discovery use detail=preview, then open with status[scope].version. Full (default) includes material paths. filters are required matches. For scene or principle searches keep the scene in query, optionally prefer_main_tag instead of restricting main_tag. Use filters.kind=curriculum_standard for official standards. Empty query accepts filters. Semantic/hybrid uses the prepared Qwen index.",
      "inputSchema":params({"query":{"type":"string","maxLength":2048},"scope":SCOPE,"filters":params({k:({"type":"boolean"} if k=="has_image" else {"enum":["student","teacher"]} if k=="audience" else STRING) for k in sorted(FILTERS)}),
-                           "view":VIEW,"mode":{"enum":MODES},"limit":{"type":"integer","minimum":1,"maximum":30}},["scope"])},
+                           "view":VIEW,"mode":{"enum":MODES},"limit":{"type":"integer","minimum":1,"maximum":30},
+                           "prefer_main_tag":{"type":"string","minLength":1,"maxLength":512,"description":"Optional exact main-tag leaf or path. Boost matching questions without removing other candidates."},
+                           "detail":{"enum":DETAILS,"default":"full","description":"compact omits repeated metadata and paths. preview also shortens excerpts. In both, index_version is status[scope].version."}},["scope"])},
     {"name":"knowledge_open","description":"Open a whole document, question or best_chunk at the returned index version. Follow next_offset for the rest of long documents. Teacher view includes question answers. Use returned material paths for full local files or an asset ID for an image.",
      "inputSchema":params({"scope":SCOPE,"unit_id":STRING,"index_version":STRING,"view":VIEW,"asset":STRING,
                            "part":{"enum":["full","stem","options","answer","explanation"]},
@@ -82,21 +143,22 @@ def conditions(f,cat,teacher):
             parts.append("instr(u.document,?)>0")
             args.append(f[key])
     if "main_tag" in f or "tag_scope" in f:
-        cond=["t.unit=u.rowid"]
+        # Collect qualifying units once. Both requirements must match the same tag.
+        cond=[]
         if "main_tag" in f:
             cond.extend(["t.importance='主考'","(t.path=? OR substr(t.path,-length(?)-1)='/'||?)"])
             args.extend([f["main_tag"]]*3)
         if "tag_scope" in f:
             cond.append("t.scope=?")
             args.append(f["tag_scope"])
-        parts.append("EXISTS (SELECT 1 FROM tags t WHERE "+" AND ".join(cond)+")")
+        parts.append("u.rowid IN (SELECT t.unit FROM tags t WHERE "+" AND ".join(cond)+")")
     if "document" in f or "number" in f:
-        cond=["r.unit=u.rowid"]
+        cond=[]
         if "document" in f:
             cond.append("instr(r.name,?)>0")
         if "number" in f:
             cond.append("r.number=?")
-        expr="EXISTS (SELECT 1 FROM refs r WHERE "+" AND ".join(cond)+")"
+        expr="u.rowid IN (SELECT r.unit FROM refs r WHERE "+" AND ".join(cond)+")"
         if "document" in f and "number" not in f:
             expr="(instr(u.document,?)>0 OR "+expr+")"
             args.append(f["document"])
@@ -138,7 +200,97 @@ def excerpt(body,q):
     start=max(0,idx-55)
     return body[start:start+240]
 
-def document_catalog(db,base,cat):
+_PREVIEW_SPAN = re.compile(
+    r"\$\$.*?\$\$|\$[^$\n]*\$|\\\(.*?\\\)|\\\[.*?\\\]|"
+    r"<(?:sub|sup)>.*?</(?:sub|sup)>|</?[a-z][^>\n]{0,250}>|\[(?:图|公式略)\]", re.S | re.I)
+_SENTENCE = re.compile(r"[。？！；\n]")
+
+
+def preview(body,q,width=96):
+    """Keep one continuous window. Never join text across a hidden equation."""
+    body = IMAGE.sub("[图]",body)
+    if len(body)<=width:
+        return body
+    def atom(m):
+        return m[0] if len(m[0])<=width-2 else "[公式略]"
+    body = _PREVIEW_SPAN.sub(atom,body)
+    if len(body)<=width:
+        return body
+    match = re.search(re.escape(q),body,re.I) if q else None
+    if not match and q:
+        # A natural-language request may only share a few words with the hit.
+        for word in list(dict.fromkeys(t for t in tokens(q) if len(t)>1))[:96]:
+            match = re.search(re.escape(word),body,re.I)
+            if match:
+                break
+    pivot = match.start() if match else 0
+    start = max(0,pivot-width//3)
+    stops = [x.end() for x in _SENTENCE.finditer(body,start,pivot)]
+    if stops:
+        start = stops[-1]
+    # Pay for ellipses inside the budget. Include the entire matched formula
+    # even when the ordinary left context would have pushed its end out.
+    size = width-2
+    spans = [m.span() for m in _PREVIEW_SPAN.finditer(body)]
+    for a,b in spans:
+        if a<=pivot<b:
+            start = min(a,max(start,b-size))
+            break
+    for a,b in spans:
+        if a<start<b:
+            start = b
+            break
+    end = min(len(body),start+size)
+    for a,b in spans:
+        if a<end<b:
+            end = a
+            break
+    # Trim a trailing fragment at a clause boundary when that still retains the
+    # hit and most of the window. Never cut punctuation inside a formula.
+    if end < len(body):
+        lo = max(start+size*2//3, match.end() if match else 0)
+        for found in reversed(list(re.finditer(r"[。！？；，\n]", body[lo:end]))):
+            stop = lo+found.end()
+            if not any(a<stop<b for a,b in spans):
+                end = stop
+                break
+    return ("…" if start else "")+body[start:end].strip()+("…" if end<len(body) else "")
+
+_catalogs = OrderedDict()
+_catalog_lock = threading.Lock()
+
+
+def document_catalog(db,base,cat,version=None,signature=None):
+    """Cache only ownership. The caller checks source freshness on each search/open."""
+    if not (version and signature):
+        return _read_catalog(db,base,cat)
+    if not vectors._budget():
+        with _catalog_lock:
+            _catalogs.clear()
+        return _read_catalog(db,base,cat)
+    dbfile = db.execute("PRAGMA database_list").fetchone()[2]
+    stamp = vectors.file_stamp(Path(dbfile)) if dbfile else None
+    if stamp is None:
+        return _read_catalog(db,base,cat)
+    slot = (dbfile,str(base.resolve()),cat)
+    key = (version,signature,stamp)
+    with _catalog_lock:
+        cached = _catalogs.get(slot)
+        if cached is not None and cached[0] == key:
+            _catalogs.move_to_end(slot)
+            return cached[1]
+    data = _read_catalog(db,base,cat)
+    # Limit both the number of open workspaces and the total number of retained rows.
+    if len(data[0]) <= 50000 and vectors.file_stamp(Path(dbfile)) == stamp:
+        with _catalog_lock:
+            _catalogs.pop(slot,None)
+            while len(_catalogs)>=8 or sum(len(x[1][0]) for x in _catalogs.values())+len(data[0])>50000:
+                _catalogs.popitem(last=False)
+            _catalogs[slot]=(key,data)
+    return data
+
+
+def _read_catalog(db,base,cat):
     """Resolve chunk owners from the current snapshot, including legacy chapter packages."""
     owners={}
     by_file={}
@@ -187,8 +339,8 @@ def original_paths(ws,cat,base,meta):
             originals.append(str(path))
     return originals
 
-def open_document(db,base,cat,uid,version,teacher,offset,length,asset):
-    _,documents=document_catalog(db,base,cat)
+def open_document(db,base,cat,uid,version,teacher,offset,length,asset,signature=None):
+    _,documents=document_catalog(db,base,cat,version,signature)
     files=documents.get(uid)
     if not files:
         raise ValueError("Unknown document")
@@ -230,12 +382,17 @@ def open_document(db,base,cat,uid,version,teacher,offset,length,asset):
                               material_path=str(paths[0] if len(paths)==1 else paths[0].parent),images=list(images)),
                 content="".join(content),total_length=total,next_offset=offset+length if offset+length<total else None)
 
-def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",limit=5,query_encoder=None):
+def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",limit=5,
+           query_encoder=None,detail="full",prefer_main_tag=None):
     if scope is None:
         raise ValueError("Explicit search scope required")
     scopes=scope_list(scope)
     f={} if filters is None else filters
     check_filters(f)
+    if detail not in DETAILS:
+        raise ValueError("Unknown search detail")
+    if prefer_main_tag is not None:
+        check_filters({"main_tag":prefer_main_tag})
     if view not in {"teacher","stem"} or mode not in MODES or type(limit)!=int or not 1<=limit<=30:
         raise ValueError("Invalid search arguments")
     if not isinstance(query,str) or len(query)>2048 or not(query.strip() or f):
@@ -262,7 +419,7 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
             path=shard(root,cat)
             if not path.is_file():
                 continue
-            db=stack.enter_context(closing(reader(path)))
+            db=stack.enter_context(_snapshot(path))
             db.create_function("volume_name",1,volume_name,deterministic=True)
             db.create_function("contains_formula",2,contains_formula,deterministic=True)
             catalog=dict(db.execute("SELECT key,value FROM catalog"))
@@ -326,7 +483,7 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                                     encode_error=str(exc)
                             if query_vector is None:
                                 raise ValueError(encode_error or "encoder unavailable")
-                            dense,dense_info=vectors.rank(root,cat,version,identity,query_vector,allowed,teacher,k)
+                            dense,dense_info=vectors.rank(root,cat,version,identity,query_vector,allowed,teacher,k,unit_count=k)
                         status["route"]="semantic" if mode=="semantic" else "hybrid"
                     except (RuntimeError,ValueError,OSError,sqlite3.Error) as exc:
                         status["semantic_status"]=str(exc)
@@ -337,7 +494,12 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
             if not ranks:
                 continue
             base=source_root(ws,cat)
-            owners,files=document_catalog(db,base,cat) if cat!="questions" else ({},{})
+            owners,files=document_catalog(db,base,cat,version,catalog["signature"]) if cat!="questions" else ({},{})
+            preferred = None
+            if (cat=="questions" and prefer_main_tag and not direct and not formula and q
+                    and "main_tag" not in f):
+                hint,values = conditions({"main_tag":prefer_main_tag},cat,teacher)
+                preferred = {x[0] for x in db.execute("SELECT u.rowid FROM units u WHERE "+hint,values)}
             winners={}
             for uid,rank in ranks.items():
                 if mode=="semantic" and dense and status["route"]=="semantic":
@@ -346,6 +508,9 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                     score=-lex_info[uid][0]
                 else:
                     score=sum(1/(60+pos) for pos in rank.values())
+                if preferred and uid in preferred:
+                    # The hint changes order only, never the lexical or semantic universe.
+                    score += (0.015 * max(0,1-abs(score)) if mode=="semantic" else 0.08 * abs(score))
                 owner=owners.get(uid,uid)
                 if owner not in winners or (score,-uid)>winners[owner]:
                     winners[owner]=(score,-uid)
@@ -358,6 +523,18 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                 if formula and teacher and not contains_formula(row["body"],formula_key(formula)):
                     solution=True
                 field="解析" if solution else ("题面" if cat=="questions" else "正文")
+                body=row["solution"] if solution else row["body"]
+                marker={} if preferred is None else {"preferred_tag_match":uid in preferred}
+                if detail!="full":
+                    item=dict(unit_id=row["id"] if cat=="questions" else owner,scope=cat,
+                              title=row["title"] if cat=="questions" else row["document"],
+                              matched_field=field,image_count=len(meta["images"]),
+                              excerpt=preview(body,q,96 if detail=="preview" else 240),**marker)
+                    if cat!="questions":
+                        item["best_chunk"]={"unit_id":row["id"]}
+                        item["source"]={k:meta[k] for k in ("page","slide","line_start","pdf_page_start") if k in meta}
+                    hits.append((score,item))
+                    continue
                 document_fields={}
                 if cat!="questions":
                     document_fields=dict(best_chunk={"unit_id":row["id"],"title":row["title"],"score":score},
@@ -366,7 +543,7 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                 hits.append((score,dict(unit_id=row["id"] if cat=="questions" else owner,scope=cat,index_version=version,
                                   title=row["title"] if cat=="questions" else row["document"],matched_field=field,
                                   result_type="question" if cat=="questions" else "document",score=score,**document_fields,
-                                  excerpt=excerpt(row["solution"] if solution else row["body"],q),ranks=rank,
+                                   excerpt=excerpt(body,q),ranks=rank,**marker,
                                   image_count=len(meta["images"]),source={key:meta[key] for key in ("file","line_start","line_end","page","slide","kind","source_sha","pdf_page_start","pdf_page_end") if key in meta},
                                   **({"first_source":meta["sources"][0]} if meta.get("sources") else {}))))
     hits.sort(key=lambda x:(-x[0],x[1]["unit_id"]))
@@ -388,7 +565,7 @@ def open_unit(ws,root,*,scope,unit_id,index_version,view="stem",asset=None,part=
         raise ValueError("Question part requested outside a question text view")
     if part in {"answer","explanation"} and view!="teacher":
         raise ValueError("Solution parts require the teacher view")
-    with closing(reader(shard(root,cat))) as db:
+    with _snapshot(shard(root,cat)) as db:
         current=db.execute("SELECT value FROM catalog WHERE key='version'").fetchone()
         if not current or current[0]!=index_version:
             raise ValueError("Index version changed. Search again.")
@@ -397,7 +574,7 @@ def open_unit(ws,root,*,scope,unit_id,index_version,view="stem",asset=None,part=
         if not stamp or stamp[0]!=source_signature(ws,cat):
             raise ValueError("Source version changed. Refresh the index.")
         if cat!="questions" and unit_id.startswith(cat+":doc:"):
-            opened=open_document(db,source_root(ws,cat),cat,unit_id,index_version,view=="teacher",offset,length,asset)
+            opened=open_document(db,source_root(ws,cat),cat,unit_id,index_version,view=="teacher",offset,length,asset,stamp[0])
             if asset is None:
                 return opened
             unit_id=opened
@@ -481,4 +658,5 @@ def dispatch(service,name,args):
                 cache[key]=vector
             return cache[key]
         value=search(service.workspace,folder,service.mcp_root/"MODELS/Qwen3-Embedding-4B",query_encoder=encode_query,**args)
-    return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False)}]}
+    options = {"separators":(",",":")} if name=="knowledge_search" and args.get("detail","full")!="full" else {}
+    return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False,**options)}]}
