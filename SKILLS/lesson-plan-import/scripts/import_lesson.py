@@ -9,7 +9,13 @@ import re
 import shutil
 import tempfile
 
-from lesson_docx import read_lesson
+import sys
+# Isolated -I execution does not put the script directory on sys.path.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+try:
+    from lesson_docx import read_lesson
+finally:
+    sys.path.pop(0)
 
 CATEGORY = "LESSON_PLANS"
 
@@ -199,6 +205,24 @@ def index(workspace):
     return entries
 
 
+def preview_handoff(workspace,receipt):
+    """Independent post-publication handoff; missing optional host never rolls back content."""
+    import sys
+    path=Path(__file__).resolve().parents[3]
+    roots=(path/"TOOLS",path.parent/"behtml")
+    package=next((r for r in roots if (r/"behtml/jobs.py").is_file()),None)
+    if not package or not (path/"TOOLS/runtime_manager/bootstrap.py").is_file():
+        return {"state":"needs_reconcile","reason":"未连接受管预览宿主"}
+    sys.path.insert(0,str(package))
+    try:
+        from behtml.jobs import handoff
+        return handoff(Path(workspace),"lesson-plan-import",receipt)
+    except Exception:
+        return {"state":"needs_reconcile","reason":"预览暂时不可用，内容已发布"}
+    finally:
+        sys.path.remove(str(package))
+
+
 def index_handoff(workspace, receipt):
     import os
     import sys
@@ -237,4 +261,5 @@ if __name__ == "__main__":
     )
     if args.action=="publish":
         value["index_handoff"]=index_handoff(args.workspace,dict(value))
+        value["preview_handoff"]=preview_handoff(args.workspace,value)
     print(json.dumps(value, ensure_ascii=False))

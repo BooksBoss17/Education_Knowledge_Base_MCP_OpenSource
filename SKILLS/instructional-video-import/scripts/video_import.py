@@ -221,6 +221,24 @@ def publish(root,args):
     return dict(lesson=str(dest/"lesson.md"),frames=len(used),archive=str(video.parent))
 
 
+def preview_handoff(workspace,receipt):
+    """Independent post-publication handoff; missing optional host never rolls back content."""
+    import sys
+    path=Path(__file__).resolve().parents[3]
+    roots=(path/"TOOLS",path.parent/"behtml")
+    package=next((r for r in roots if (r/"behtml/jobs.py").is_file()),None)
+    if not package or not (path/"TOOLS/runtime_manager/bootstrap.py").is_file():
+        return {"state":"needs_reconcile","reason":"未连接受管预览宿主"}
+    sys.path.insert(0,str(package))
+    try:
+        from behtml.jobs import handoff
+        return handoff(Path(workspace),"instructional-video-import",receipt)
+    except Exception:
+        return {"state":"needs_reconcile","reason":"预览暂时不可用，内容已发布"}
+    finally:
+        sys.path.remove(str(package))
+
+
 def index_handoff(workspace, receipt):
     import os
     import sys
@@ -251,6 +269,7 @@ def main():
     result={"prepare":prepare,"frames":frames,"publish":publish}[args.command](args.workspace.resolve(strict=True),args)
     if args.command=="publish":
         result["index_handoff"]=index_handoff(args.workspace,dict(result))
+        result["preview_handoff"]=preview_handoff(args.workspace,result)
     print(json.dumps(result,ensure_ascii=False))
 
 

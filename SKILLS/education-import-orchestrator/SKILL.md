@@ -36,7 +36,7 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 | 试卷、作业、讲义拆题入库 | BeMarkdown 转录各原件，exercise_import 暂存、对账和发布 | [题目导入](../exercise-import/SKILL.md) |
 | 独立知识手册、考点总结、公式表及混合讲义的知识部分 | 复用核实的转录，checklist_import 按知识点重组图文、逐段核验和发布 | [知识清单导入](../knowledge-checklist-import/SKILL.md) |
 | 本地教学视频或 B 站教学视频 | 标题或作者先检索，BV 下载或接收本地文件；speech_transcribe 转写并按视频归档 | [教学视频导入](../instructional-video-import/SKILL.md) |
-| PPT/PPTX 入库 | 使用可页桌面版直转 HTMLPPT 和 HTML。只看两份成品的文字位置及 OMML，逐份通过即入库。跳过原稿比对、PDF 中转和放映审查。 | [PPT 导入](../ppt-import/SKILL.md) |
+| PPT/PPTX 入库 | 优先使用随附可页插件直转 HTMLPPT 和 HTML，显式指定桌面程序时采用该选择。只看两份成品的文字位置及 OMML，逐份通过即入库。跳过原稿比对、PDF 中转和放映审查。 | [PPT 导入](../ppt-import/SKILL.md) |
 | 教材 | 通过 textbook_import 完成审查、审批与发布 | [教材导入](../textbook-import/SKILL.md) |
 
 遇到尚未接入的类型，记录该项所缺的线路，继续处理同批已就绪的资料。新增类型时在表中登记其业务入口。业务入口说明支持的输入、可调用 API 或 MCP 工具、阶段依赖、可恢复作业标识、审查单位、成品位置和发布条件。
@@ -78,3 +78,15 @@ description: 主会话调度教育资料入库。接收单份或批量导入，�
 ## 索引交接
 
 同一小批多份资料发布时，MCP 发布传 defer_index=true，独立脚本只在本批进程设置 EKB_DEFER_INDEX=1。汇总已成功回执的 index_handoff.scope，按去重类别调用一次 knowledge_index(action=sync, scope=[...], target=both)。用 status 区分资料发布、关键词就绪、语义就绪，保留维护作业 ID 供断线后跟踪。向量作业独立排队，导入可先收尾。正式库外的修订或撤回按涉及类别调用 sync 对账。
+
+## 原件阅读与预览交接
+
+导入开始先检查当前工作区、允许的输入根和既有发布记录。用户只要求预览时，已发布资料用 knowledge_catalog 和 behtml_open。仅有文件时可用 behtml_convert(source=教学空间相对路径) 准备临时阅读，保留 draft_id，按同一连接要求完成视觉验证。只要求 Markdown 则只走转录。不要替教师扩大公开范围。
+
+正式入库沿用原来的七条业务线路。一次发布保留原始回执、index_handoff 与独立 preview_handoff。预览登记由程序自动处理，不要求用户再发指令，不让助理为同一份讲义重复转换。新预览不会自动认定内容审查通过。原件和批准的教学节选是两个版本，按批准范围展示。
+
+重连先按来源和任务编号查状态。发布成功但预览待接续时，用 knowledge_catalog 查询获准版本，再用 behtml_status 查询对应版本。只在该项未就绪时使用 behtml_convert 重试。批量补建需教师明确同意，分页处理，防止重发成功任务。只有旧宿主缺少新工具时，保持原入库路径并报告没有预览能力。
+
+教师希望调整学科时，先看 knowledge_taxonomy guide。可以依据指定资料、经许可的公开信息、教师文档或其组合拟稿，保留来源。先 draft 并展示，得到教师确认后再 activate。初次仅提示一次，未设置不妨碍使用内置物理方案。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。

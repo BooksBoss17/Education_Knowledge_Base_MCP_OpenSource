@@ -10,6 +10,13 @@ import shutil
 import sqlite3
 import tempfile
 from urllib.parse import unquote
+import sys
+_module_root=Path(__file__).resolve().parents[1]
+if (_module_root/'behtml/behtml/taxonomy.py').is_file():
+    sys.path.insert(0,str(_module_root/'behtml'))
+elif (_module_root/'behtml/taxonomy.py').is_file():
+    sys.path.insert(0,str(_module_root))
+from behtml import taxonomy as _tax
 
 CATEGORY = "ASSIGNMENTS_EXAMS_AND_HANDOUTS"
 BANK = "KNOWLEDGE_BASE/EXERCISE_BANK_SQLite/exercises.sqlite3"
@@ -55,7 +62,12 @@ def inside(root, relative):
     check(path.resolve().is_relative_to(base), "Path outside workspace")
     return path
 
+def edition_hash():
+    if _tax.selected():return _tax.CTX.get()['edition']
+    return sha(TAXONOMY.read_bytes())
+
 def catalog():
+    if _tax.selected():return _tax.selected()['labels']
     levels = {}
     result = {}
     for line in TAXONOMY.read_text("utf-8-sig").splitlines():
@@ -137,6 +149,8 @@ def prepare(ws, db, sources, allowed):
     docs=[document(ws,s["job_id"],s["role"],allowed) for s in sources]
     check(len({d["sha"] for d in docs})==len(docs), "Duplicate original")
     key=sha(dump(sorted((d["sha"],d["role"]) for d in docs)).encode())[:32]
+    bound=db.execute("SELECT 1 FROM sets WHERE id=?",(key,)).fetchone() is not None
+    _tax.pin(ws,key,bound,TAXONOMY)
     payload=dump(docs)
     db.execute("INSERT OR IGNORE INTO sets VALUES(?,?,?,0)",(key,payload,"{}"))
     previous=read_set(db,key)[0]
@@ -189,7 +203,7 @@ def compile_review(docs,review,*,previously_published=False):
     questions=review.get("questions",{})
     check(isinstance(questions,dict) and questions,"No reviewed questions")
     for key,q in questions.items():
-        typ=q["type"];check(typ in TYPES and q["number"].strip(),"Missing type or original number")
+        typ=q["type"];check(typ in (_tax.selected() or {}).get("types",TYPES) and q["number"].strip(),"Missing type or original number")
         refs=[]; texts={}; generated=[]
         for role,segments in q["parts"].items():
             check(role in {"stem","options","answer","explanation"} and isinstance(segments,list),"Invalid question parts")
@@ -307,16 +321,21 @@ def publish(ws,key,docs,items,digest):
         for q in items:
             texts=q["text"];typ=q["type"]
             identity_parts=[typ,texts,q["answer_status"],q["tags"]]
+            if _tax.selected():
+                # Alias changes keep a conceptual tag stable while the old bank remains untouched.
+                identity_parts[3]=[(_tax.selected()['stable_ids'][path],scope,importance) for path,scope,importance in q["tags"]]
             if "generated" in q:
                 identity_parts.append(q["generated"])
             identity=sha(dump(identity_parts).encode())
             found=db.execute("SELECT id FROM questions WHERE content_hash=?",(identity,)).fetchone()
             if found:qid=found[0]
             else:
-                db.execute("INSERT INTO sequences VALUES(?,1) ON CONFLICT(type) DO UPDATE SET counter=counter+1",(typ,))
-                seq=db.execute("SELECT counter FROM sequences WHERE type=?",(typ,)).fetchone()[0]
-                check(seq<10**10,"Question ID range exhausted")
-                qid=f"{TYPES.index(typ)}{seq:010d}"
+                if typ not in TYPES:qid=_tax.extended_id(db,typ)
+                else:
+                    db.execute("INSERT INTO sequences VALUES(?,1) ON CONFLICT(type) DO UPDATE SET counter=counter+1",(typ,))
+                    seq=db.execute("SELECT counter FROM sequences WHERE type=?",(typ,)).fetchone()[0]
+                    check(seq<10**10,"Question ID range exhausted")
+                    qid=f"{TYPES.index(typ)}{seq:010d}"
                 db.execute("INSERT INTO questions VALUES(?,?,?,?,?,?,?,?)",(qid,typ,identity,texts["stem"],texts.get("options",""),texts.get("answer",""),texts.get("explanation",""),q["answer_status"]))
                 db.executemany("INSERT INTO tags VALUES(?,?,?,?)",[(qid,*v) for v in q["tags"]])
                 db.executemany("INSERT INTO generated_solution_parts VALUES(?,?,?,?,?)",
@@ -328,11 +347,15 @@ def publish(ws,key,docs,items,digest):
             for docsha,anchor,role in q["refs"]:
                 db.execute("INSERT OR IGNORE INTO sources VALUES(?,?,?,?,?,?)",(qid,docsha,anchor,q["number"],q["section"],role))
             result[q["key"]]=qid
-        receipt=dict(import_id=key,preview_sha256=digest,questions=result,documents=[d["sha"] for d in docs],taxonomy_sha256=sha(TAXONOMY.read_bytes()),published=True)
+        receipt=dict(import_id=key,preview_sha256=digest,questions=result,documents=[d["sha"] for d in docs],taxonomy_sha256=edition_hash(),published=True)
         db.execute("INSERT INTO imports VALUES(?,?,?)",(key,digest,dump(receipt)))
         return receipt
 
 def run(ws,allowed,action,**args):
+    return _tax.bound_run(_run,Path(ws).resolve(strict=True),allowed,action,args,TAXONOMY,
+                          external=TAXONOMY!=Path(__file__).with_name("exercise_labels.md"))
+
+def _run(ws,allowed,action,**args):
     ws=Path(ws).resolve(strict=True)
     if action=="labels":
         needle=args.get("query","");return [p for p in catalog().values() if needle in p]
@@ -375,7 +398,7 @@ def run(ws,allowed,action,**args):
             return status(ws,db,key)
         check(action in ("preview","publish"),"Unknown action")
         items=compile_review(docs,review,previously_published=status(ws,db,key)["receipt"] is not None)
-        digest=sha(dump([key,[(d["sha"],sha(d["text"].encode())) for d in docs],review,sha(TAXONOMY.read_bytes()),items]).encode())
+        digest=sha(dump([key,[(d["sha"],sha(d["text"].encode())) for d in docs],review,edition_hash(),items]).encode())
         if action=="preview":
             if "question_key" in args:
                 item=next((q for q in items if q["key"]==args["question_key"]),None)
@@ -387,12 +410,13 @@ def run(ws,allowed,action,**args):
         check(digest==args["preview_sha256"],"Preview changed")
         return publish(ws,key,docs,items,digest)
 
-SCHEMA={"name":"exercise_import","description":"Prepare exercise sets from successful conversion jobs, inspect numbered lines, look up physics tags, review, preview and publish the full documents and an SQLite question bank.",
+SCHEMA={"name":"exercise_import","description":"Prepare exercise sets from successful conversion jobs, inspect numbered lines, look up the active subject tags, review, preview and publish the full documents and an SQLite question bank.",
         "inputSchema":{"type":"object","additionalProperties":False,"required":["action"],"properties":{
             "action":{"enum":["list","prepare","status","draft","lines","labels","review","preview","publish"]},
             "sources":{"type":"array","items":{"type":"object","properties":{"job_id":{"type":"string"},"role":{"enum":["答案","题卷","作业","讲义","解析版"]}},"required":["job_id","role"],"additionalProperties":False}},
             "import_id":{"type":"string"},"question_key":{"type":"string"},"doc":{"type":"integer"},"start":{"type":"integer"},"limit":{"type":"integer"},"revision":{"type":"integer"},"query":{"type":"string"},"review":{"type":"object"},"preview_sha256":{"type":"string"}}}}
 
+SCHEMA["inputSchema"]["properties"]["profile"]={"type":"string","description":"标签方案名。准备新题组时选择，后续操作沿用已绑定版本。"}
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--workspace",required=True,type=Path)
@@ -406,6 +430,8 @@ if __name__=="__main__":
     result=run(args.workspace,[args.workspace,*args.input_root],**request)
     if request.get("action")=="publish":
         from index_maintenance import handoff
-        result={**result,"index_handoff":handoff(args.workspace,["questions","papers"],result,defer=defer)}
+        from behtml.jobs import handoff as preview
+        result={**result,"index_handoff":handoff(args.workspace,["questions","papers"],result,defer=defer),
+                "preview_handoff":preview(args.workspace,"exercise_import",result)}
     print(dump(result))
 

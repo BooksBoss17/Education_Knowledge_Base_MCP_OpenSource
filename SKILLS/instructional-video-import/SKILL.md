@@ -16,3 +16,9 @@ description: 将教学视频录入教育知识库。接收本地视频、B 站 B
 ## 索引交接
 
 发布回执的 `index_handoff` 对应 videos。单份发布会登记并异步刷新；批量发布可在发布脚本进程设置 EKB_DEFER_INDEX=1，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。
+
+## 原件阅读与预览交接
+
+视频课例登记本地播放与时间轴。阅读仅使用获准的本地资料，缺少媒体时保留笔记并提示检查源文件。不得为打开预览自动下载、联网或重新转写。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。

@@ -54,7 +54,9 @@ do {
 try {
     if (!(Test-Path -LiteralPath $runtime)) {
         $parent = [IO.Directory]::CreateDirectory((Split-Path -Parent $runtime)).FullName
-        $tmp = [IO.Directory]::CreateDirectory((Join-Path $parent ('.pending-' + [Guid]::NewGuid()))).FullName
+        # Keep temporary interpreter paths short for Windows PowerShell 5.1.
+        $stagingName = '.p-' + [Guid]::NewGuid().ToString('N').Substring(0,16)
+        $tmp = (New-Item -ItemType Directory -Path (Join-Path $parent $stagingName) -ErrorAction Stop).FullName
         try {
             Get-Package $archives[0] (Join-Path $tmp 'python.zip')
             Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -92,7 +94,7 @@ db.close()
             }
         } finally {
             $target = [IO.Path]::GetFullPath($tmp)
-            if ([IO.Path]::GetDirectoryName($target) -eq $parent -and [IO.Path]::GetFileName($target) -match '^\.pending-[0-9a-f-]{36}$') {
+            if ([IO.Path]::GetDirectoryName($target) -eq $parent -and [IO.Path]::GetFileName($target) -eq $stagingName -and $stagingName -match '^\.p-[0-9a-f]{16}$') {
                 for ($attempt = 0; $attempt -le 8; $attempt++) {
                     if (!(Test-Path -LiteralPath $target)) { break }
                     try {

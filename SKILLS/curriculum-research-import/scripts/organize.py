@@ -230,6 +230,24 @@ def check_capture(workspace, capture_id):
             and 0 <= now - row[3] <= max(5, 3 * row[2]), "No live samples for this workspace capture")
 
 
+def preview_handoff(workspace,receipt):
+    """Independent post-publication handoff; missing optional host never rolls back content."""
+    import sys
+    path=Path(__file__).resolve().parents[3]
+    roots=(path/"TOOLS",path.parent/"behtml")
+    package=next((r for r in roots if (r/"behtml/jobs.py").is_file()),None)
+    if not package or not (path/"TOOLS/runtime_manager/bootstrap.py").is_file():
+        return {"state":"needs_reconcile","reason":"未连接受管预览宿主"}
+    sys.path.insert(0,str(package))
+    try:
+        from behtml.jobs import handoff
+        return handoff(Path(workspace),"curriculum-research-import",receipt)
+    except Exception:
+        return {"state":"needs_reconcile","reason":"预览暂时不可用，内容已发布"}
+    finally:
+        sys.path.remove(str(package))
+
+
 def index_handoff(workspace, receipt):
     import os
     import sys
@@ -293,7 +311,11 @@ def main():
         response=dict(preview_sha256=token,modules=receipt["modules"],images=receipt["images"],target=str(target),preview=str(preview),published=bool(args.publish))
         if args.publish:
             response["index_handoff"]=index_handoff(root,dict(preview_sha256=token,target=str(target)))
-        print(json.dumps(response,ensure_ascii=False))
+    # The publication uses a temporary hard link. Wait for its owner to
+    # leave the staging directory before validating the final file identity.
+    if args.publish:
+        response["preview_handoff"]=preview_handoff(root,response)
+    print(json.dumps(response,ensure_ascii=False))
 
 
 if __name__=="__main__":

@@ -23,7 +23,7 @@ import uuid
 import zipfile
 from urllib.parse import unquote
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 AUTHOR_GITHUB_LOGIN = "BooksBoss17"
 RASTER_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff'})
 IMAGE_REVIEW = runpy.run_path(str(Path(__file__).with_name("image_review.py")))
@@ -121,7 +121,12 @@ from bilidown import mcp_tool as BILIDOWN
 from slide_studio.plugin import mcp_tool as STUDIO
 from stdio_transport import serve_stdio
 
+_package_root = Path(__file__).resolve().parents[1]
+if (_package_root / "behtml/behtml/api.py").is_file():
+    sys.path.insert(0, str(_package_root/"behtml"))
+from behtml import api as READING
 TOOLS = [
+    *READING.SCHEMAS,
     *RETRIEVAL.SCHEMAS,
     INDEX.SCHEMA,
     *STUDIO.SCHEMAS,
@@ -641,6 +646,8 @@ class Service:
             if args.get("action") == "inspect":
                 result = {**result, "service_identity": self.service_identity}
             return text_result(result)
+        if name in READING.NAMES:
+            return text_result(READING.dispatch(self,name,args))
         if name=="knowledge_index":
             return text_result(INDEX.dispatch(self,**args))
         if name in ("knowledge_search", "knowledge_open"):
@@ -667,7 +674,8 @@ class Service:
             elif name=="checklist_import":
                 receipt=CHECKLIST.run(self.workspace,self.allowed,**args)
             handoff=INDEX.handoff(self.workspace,INDEX.PUBLISHERS[name],receipt,service=self,defer=defer)
-            return text_result({**receipt,"index_handoff":handoff})
+            preview=READING.jobs.handoff(self.workspace,name,receipt,service=self,import_id=args.get('import_id'))
+            return text_result({**receipt,"index_handoff":handoff,"preview_handoff":preview})
         if name == "exercise_import":
             return text_result(EXERCISE["run"](self.workspace,self.allowed,**args))
         if name == "checklist_import":
@@ -711,6 +719,7 @@ class Service:
 
     def close(self):
         self.closing.set()
+        READING.close(self)
 
 
 def serve(service, incoming=sys.stdin, outgoing=sys.stdout):

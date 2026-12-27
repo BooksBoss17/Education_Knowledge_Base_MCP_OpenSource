@@ -36,3 +36,9 @@ python -B -X utf8 archive_ppt.py --workspace "ROOT" publish --job JOB --checked 
 可页中修订的文稿在发布时同时传入 `--deck ID --revision N`。发布时复核来源指纹、双文件一致性和 OMML。发布结果包含 `KNOWLEDGE_BASE/PPT` 下的两份文件及清单、`Original_Backup/PPT` 下的原件备份和来源登记。重试核对同一回执。
 
 单份核对回执中的 `index_handoff`。批量发布可在本批脚本进程设置 `EKB_DEFER_INDEX=1`，每份通过随即入库，批末对 `slides` 调用一次 `knowledge_index(action=sync, target=both)`。遇到 `needs_sync` 同样只补索引。使用 status 核实词法、语义索引的实际状态。
+
+## 原件阅读与预览交接
+
+复用已通过的两份可页成品。登记 HTML 的阅读入口、修订、页 ID 与来源摘要，保留 HTMLPPT 工作稿，切勿再套一轮 Word 或 PDF 转换。工作稿和放映稿任一缺失，回到原交付核对。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。

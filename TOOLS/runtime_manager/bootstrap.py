@@ -133,6 +133,23 @@ def registry(mcp_root, python):
             programs['knowledge-embedding']['exclusive_slot']='local-qwen3-embedding-4b'
             if route.get('device')=='cuda-desktop':
                 programs['knowledge-embedding'].update(preload_gpu_mib=13312,preload_ram_mib=16384)
+    # Register the CPU-only preview worker separately from OCR/embedding. Do not
+    # recurse into a GPU job. Bound files are verified by the manager at launch.
+    preview = root / 'TOOLS/behtml'
+    renderer = preview / 'worker.py'
+    if renderer.is_file():
+        preview_files = sorted(preview.glob('*.py')) + sorted((preview/'rendering').glob('*.py'))
+        for conf in (preview/'RELEASE_MANIFEST.json', root/'.local/behtml.json'):
+            if conf.is_file():
+                preview_files.append(conf)
+        programs['behtml-render'] = dict(
+            python=str(conversion_python), script=str(renderer), script_sha256=sha(renderer),
+            installed_root=str(root), resource_kind='cpu', exclusive_slot='behtml-local-formatter',
+            requirement=dict(extra_private_bytes=3*1024**3, extra_physical_bytes=2*1024**3, extra_gpu_mib=0),
+            runtime_files={str(p.resolve()): sha(p) for p in preview_files})
+        for name in ('education-convert', 'education-source-image'):
+            if name in programs:
+                programs[name]['runtime_files'].update(programs['behtml-render']['runtime_files'])
     value = dict(schema='ekb-run-manager-registry-v1', programs=programs, adaptive_dispatch=True,
                  resource_policy=dict(module_path=str(policy), sha256=sha(policy), gpu_index=0, mode=mode))
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2).encode('utf-8')

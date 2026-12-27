@@ -15,7 +15,7 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 **给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
-核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.20.0**，源码包 **0.20.0**。
+核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.21.0**，源码包 **0.21.0**。
 
 [教学检索](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)支持按原卷题号和主考标签筛选。找类似情景时可用 `prefer_main_tag` 优先排序，先以 `detail="preview"` 浏览候选，再回读整道题或整份材料。已有索引可继续使用。
 
@@ -156,3 +156,15 @@ Word矩形图片按裁剪、翻转、旋转和普通非重叠图片组合的可�
 ## 可选模型与 B 站账号
 
 Windows 视频工具支持本机扫码登录，见 [视频工具说明](TOOLS/bilidown/README.md)。可从上游按固定版本下载模型，见 [模型清单](MODELS/README.md)。
+
+## 原件目录、题库和本机阅读
+
+0.21.0 在完整模式下保留原有 35 个工具，新增 7 个工具，共 42 个。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
+
+新增工具为 `knowledge_catalog`、`knowledge_questions`、`knowledge_taxonomy`、`behtml_convert`、`behtml_status`、`behtml_open` 和 `behtml_export`。Word 排版需要另装 LibreOffice。完整的导入、检索和预览是不同步骤，保留导入回执可避免重复工作。
+
+可以直接说“打开我的知识库”“打开这个版本的讲义”“帮我找题面并预览原卷”。knowledge_catalog 的 reader 动作返回本机短时阅读入口，保持 MCP 宿主运行。在阅读器里选择分类、搜索文件、查看题卡、打开原件预览。只读目录不会发起模型转换。程序关闭或入口过期时请重新获取。
+
+Word 使用独立排版进程生成固定版式，PDF 按原页显示，课件沿用可页 HTML，教学视频按本地时间定位。资料入库后随发布自动登记预览，预览失败不需要重新转录。知识清单、题库与原卷可共享同一份阅读副本。高级操作和限制见 BeHTML 使用说明。
+
+[BeHTML 使用说明](TOOLS/behtml/README.md)

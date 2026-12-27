@@ -59,8 +59,22 @@ def immutable_file(path, writer):
 
 
 def inside(root, *parts):
-    path = root.joinpath(*parts).resolve()
-    require(path.is_relative_to(root), f"路径超出工作区：{path}")
+    # Resolve one existing ancestor at a time. Concurrent writers can make
+    # Windows realpath return a mix of extended and ordinary drive prefixes.
+    path = root
+    for part in parts:
+        piece = Path(part)
+        require(not piece.drive and not piece.root and ".." not in piece.parts, "路径超出工作区")
+        for name in piece.parts:
+            require(name == name.rstrip(". ") and ":" not in name, "路径分量无效")
+            path = path / name
+            try:
+                attributes = path.lstat()
+            except FileNotFoundError:
+                continue
+            require(not path.is_symlink() and not (getattr(attributes,"st_file_attributes",0) & 1024),
+                    "发布路径不能引用联接或符号链接")
+    require(path.is_relative_to(root),"路径超出工作区")
     return path
 
 
@@ -498,6 +512,24 @@ def publish(root,args):
             "manifest":str(dest/"manifest.json"),"backup":str(backup),"pages":len(rows),"limited_pages":[r["id"] for r in rows if r["status"]=="limited"]}
 
 
+def preview_handoff(workspace,receipt):
+    """Independent post-publication handoff; missing optional host never rolls back content."""
+    import sys
+    path=Path(__file__).resolve().parents[3]
+    roots=(path/"TOOLS",path.parent/"behtml")
+    package=next((r for r in roots if (r/"behtml/jobs.py").is_file()),None)
+    if not package or not (path/"TOOLS/runtime_manager/bootstrap.py").is_file():
+        return {"state":"needs_reconcile","reason":"未连接受管预览宿主"}
+    sys.path.insert(0,str(package))
+    try:
+        from behtml.jobs import handoff
+        return handoff(Path(workspace),"ppt-import",receipt)
+    except Exception:
+        return {"state":"needs_reconcile","reason":"预览暂时不可用，内容已发布"}
+    finally:
+        sys.path.remove(str(package))
+
+
 def index_handoff(workspace, receipt):
     import os
     import sys
@@ -544,6 +576,7 @@ def main():
     else:result=publish(root,args)
     if args.action=="publish":
         result["index_handoff"]=index_handoff(root,dict(result))
+        result["preview_handoff"]=preview_handoff(root,result)
     print(json.dumps(result,ensure_ascii=False))
 
 

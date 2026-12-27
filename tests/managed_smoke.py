@@ -68,7 +68,7 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.20.0'
+                    assert initialization['serverInfo']['version'] == '0.21.0'
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}
@@ -83,6 +83,8 @@ def main():
                         'bemarkdown_status',
                         'bemarkdown_vision',
                         'knowledge_workspace', 'knowledge_search', 'knowledge_open', 'knowledge_index',
+                        'knowledge_catalog', 'knowledge_questions', 'knowledge_taxonomy',
+                        'behtml_convert', 'behtml_status', 'behtml_open', 'behtml_export',
                         'exercise_import',
                         'checklist_import',
                         'import_batch',
@@ -110,7 +112,9 @@ def main():
                     assert set(replacements['items']['properties']) == {'old', 'new', 'source_evidence'}
                     bootstrap = runpy.run_path(str(ROOT/'TOOLS/runtime_manager/bootstrap.py'))
                     _, programs = bootstrap['registry'](ROOT, sys.executable)
-                    assert set(programs) == {'education-convert', 'native-convert', 'education-source-image', 'knowledge-index-refresh'}
+                    assert set(programs) == {'education-convert', 'native-convert', 'education-source-image', 'knowledge-index-refresh', 'behtml-render'}
+                    assert programs['behtml-render']['resource_kind'] == 'cpu'
+                    assert programs['behtml-render']['script'].endswith('worker.py')
                     assert programs['education-source-image']['resource_kind'] == 'cpu'
                     assert all(programs[name]['gpu_key'] == 'EXTERNAL_API' for name in ('education-convert','native-convert'))
                     assert all(row['requirement']['extra_gpu_mib'] == 0 for row in programs.values())

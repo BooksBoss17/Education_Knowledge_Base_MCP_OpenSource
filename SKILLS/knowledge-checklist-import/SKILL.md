@@ -65,3 +65,9 @@ description: 将知识手册、考点总结、公式表和讲义中的知识段�
 ## 回读与索引
 
 对 `published` 核对回执目录的 `知识清单.md`、模块、`DIAGRAMS/` 引用和 `manifest.json` 来源行段、摘要。保留 `index_handoff`，批量用 `defer_index=true`，由主调度合并提交。需要同步时用 `knowledge_index(action="sync", scope=["notes"], target="both")`，分别核对词法与向量状态。索引就绪后按上文检查实际阅读边界。长文沿 `next_offset` 续读，或沿 `material_paths` 打开完整成品，核疑再用 `original_paths`。将已发布、可检索和未核项分别交回主会话。
+
+## 原件阅读与预览交接
+
+专题沿用 sources 和各节来源段落，核对页与原始行。混合讲义引用同一份原卷，不转换第二次。无独立知识点时不创建虚假条目，替换或撤旧后检查仍有效的其他用途。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。

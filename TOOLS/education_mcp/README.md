@@ -46,3 +46,11 @@ claim 需要 ordinal、claim_id；reviewed 用相同参数和 notes（物理页�
 ## 教学资料检索与盘点
 
 完整模式通过 knowledge_search 搜索、knowledge_open 打开来源、knowledge_index 查看或刷新指定类别的索引。通过 knowledge_workspace 的 summary 按目录盘点磁盘文件。参见[检索与索引说明](KNOWLEDGE_SEARCH.md)。
+
+## 原件目录、题库和本机阅读
+
+可以直接说“打开我的知识库”“打开这个版本的讲义”“帮我找题面并预览原卷”。knowledge_catalog 的 reader 动作返回本机短时阅读入口，保持 MCP 宿主运行。在阅读器里选择分类、搜索文件、查看题卡、打开原件预览。只读目录不会发起模型转换。程序关闭或入口过期时请重新获取。
+
+Word 使用独立排版进程生成固定版式，PDF 按原页显示，课件沿用可页 HTML，教学视频按本地时间定位。资料入库后随发布自动登记预览，预览失败不需要重新转录。知识清单、题库与原卷可共享同一份阅读副本。高级操作和限制见 BeHTML 使用说明。
+
+[BeHTML 使用说明](../behtml/README.md)

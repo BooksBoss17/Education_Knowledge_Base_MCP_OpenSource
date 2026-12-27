@@ -33,3 +33,9 @@ python organize.py --source 原件.pdf --package 转录包目录 --workspace 业
 ## 索引交接
 
 发布回执的 `index_handoff` 对应 curriculum。单份发布会登记并异步刷新；批量发布可在发布脚本进程设置 EKB_DEFER_INDEX=1，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。
+
+## 原件阅读与预览交接
+
+脚本发布后登记教师阅读预览。核对模块起止物理页、图注及成品映射。批量时保留单份结果，已通过的文件不重新提交。遇到页面缺失只处理对应来源。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。

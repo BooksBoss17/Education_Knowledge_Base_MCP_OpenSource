@@ -86,6 +86,7 @@ SCHEMAS=[
                            "detail":{"enum":DETAILS,"default":"full","description":"compact omits repeated metadata and paths. preview also shortens excerpts. In both, index_version is status[scope].version."}},["scope"])},
     {"name":"knowledge_open","description":"Open a whole document, question or best_chunk at the returned index version. Follow next_offset for the rest of long documents. Teacher view includes question answers. Use returned material paths for full local files or an asset ID for an image.",
      "inputSchema":params({"scope":SCOPE,"unit_id":STRING,"index_version":STRING,"view":VIEW,"asset":STRING,
+                           "include_reading":{"type":"boolean","description":"Attach matching reading version IDs in teacher view, or the visible question ID. No HTML, origin URL or image is attached."},
                            "part":{"enum":["full","stem","options","answer","explanation"]},
                            "offset":{"type":"integer","minimum":0},"length":{"type":"integer","minimum":1,"maximum":20000}},["scope","unit_id","index_version"])}
 ]
@@ -311,6 +312,48 @@ def _read_catalog(db,base,cat):
         owners[uid]=by_file[filename]
     return owners,files
 
+def _source_metadata(ws,cat,meta):
+    """Recover the source array from an indexed note's own publication manifest.
+    A multi-source module must never be attributed to an arbitrary first book."""
+    if cat!="notes" or not meta.get("file"):return meta
+    p=inside(source_root(ws,cat),Path(meta["file"]).parent/"manifest.json")
+    if not p.is_file():return meta
+    try:
+        package=json.loads(p.read_text("utf-8-sig"))
+        sources=package.get("sources",[])
+        if not sources:return meta
+        hashes=[r["sha256"] for r in sources]
+        if not all(isinstance(h,str) and re.fullmatch("[0-9a-f]{64}",h) for h in hashes):return meta
+        # A two-book checklist can have chapters unique to one source.
+        # Only narrow at verified section anchors, never infer from the title.
+        name=Path(meta["file"]).name
+        expected=(package.get("files")or{}).get(name)
+        section_map={r["id"]:r.get("sources",[])for r in package.get("sections",[]) if r.get("id")}
+        if len(hashes)>1 and section_map and expected:
+            entry=inside(source_root(ws,cat),meta["file"])
+            raw=entry.read_bytes()
+            if digest(raw)==expected:
+                lines=raw.decode("utf-8-sig").splitlines()
+                refs=[]
+                for i,line in enumerate(lines,1):
+                    match=re.fullmatch(r'<a id="([a-f0-9]{20})"></a>',line.strip())
+                    if match and match[1]in section_map:refs.append((i,match[1]))
+                lo=meta.get("line_start") or 1
+                hi=meta.get("line_end") or len(lines)
+                selected=set()
+                for idx,(n,key) in enumerate(refs):
+                    stop=refs[idx+1][0]-1 if idx+1<len(refs)else len(lines)
+                    if stop>=lo and n<=hi:
+                        selected.update(r["source_sha256"]for r in section_map[key])
+                if selected and selected.issubset(set(hashes)):
+                    hashes=sorted(selected)
+                    meta["source_basis"]="section"
+        meta["source_hashes"]=sorted(set(hashes))
+        meta["source_sha"]=hashes[0] if len(meta["source_hashes"])==1 else None
+    except (OSError,ValueError,AttributeError,KeyError,TypeError):
+        pass
+    return meta
+
 def original_paths(ws,cat,base,meta):
     """Use backup conventions and declared source names, never an arbitrary manifest path."""
     backup=inside(ws,Path("Original_Backup")/CATEGORIES[cat])
@@ -332,6 +375,8 @@ def original_paths(ws,cat,base,meta):
         if not isinstance(entry,dict):
             continue
         key,name=entry.get("sha256"),entry.get("name")
+        if cat=="notes" and meta.get("source_hashes") and key not in meta["source_hashes"]:
+            continue
         if not isinstance(name,str) or Path(name).name!=name or not re.fullmatch("[0-9a-f]{64}",key or ""):
             continue
         path=inside(backup,Path(key)/name)
@@ -518,7 +563,7 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                 uid=-neg_uid
                 rank=ranks[uid]
                 row=db.execute("SELECT * FROM units WHERE rowid=?",(uid,)).fetchone()
-                meta=public_meta(row,teacher)
+                meta=_source_metadata(ws,cat,public_meta(row,teacher))
                 solution=lex_info.get(uid,(None,""))[1]=="解析" or dense_info.get(uid,(None,""))[1]=="solution"
                 if formula and teacher and not contains_formula(row["body"],formula_key(formula)):
                     solution=True
@@ -544,7 +589,7 @@ def search(ws,root,model,*,scope,query="",filters=None,view="stem",mode="auto",l
                                   title=row["title"] if cat=="questions" else row["document"],matched_field=field,
                                   result_type="question" if cat=="questions" else "document",score=score,**document_fields,
                                    excerpt=excerpt(body,q),ranks=rank,**marker,
-                                  image_count=len(meta["images"]),source={key:meta[key] for key in ("file","line_start","line_end","page","slide","kind","source_sha","pdf_page_start","pdf_page_end") if key in meta},
+                                  image_count=len(meta["images"]),source={key:meta[key] for key in ("file","line_start","line_end","page","slide","kind","source_sha","source_hashes","pdf_page_start","pdf_page_end") if key in meta},
                                   **({"first_source":meta["sources"][0]} if meta.get("sources") else {}))))
     hits.sort(key=lambda x:(-x[0],x[1]["unit_id"]))
     return dict(scopes=scopes,status=statuses,results=[item for _,item in hits[:limit]])
@@ -581,7 +626,7 @@ def open_unit(ws,root,*,scope,unit_id,index_version,view="stem",asset=None,part=
         row=db.execute("SELECT * FROM units WHERE id=?",(unit_id,)).fetchone()
         if not row:
             raise ValueError("Unknown unit")
-        meta=public_meta(row,view=="teacher")
+        meta=_source_metadata(ws,cat,public_meta(row,view=="teacher"))
         meta["material_path"]=str(inside(source_root(ws,cat),meta["file"]))
         if asset is not None:
             if not isinstance(asset,str) or asset not in meta["images"]:
@@ -633,9 +678,19 @@ def dispatch(service,name,args):
     from retrieval_index import index_root
     folder=index_root(service.workspace)
     if name=="knowledge_open":
-        value=open_unit(service.workspace,folder,**args)
+        fields=dict(args)
+        reading=fields.pop("include_reading",False)
+        if type(reading)is not bool:
+            raise ValueError("include_reading must be boolean")
+        value=open_unit(service.workspace,folder,**fields)
         if isinstance(value.get("content"),list):
             return value
+        if reading:
+            try:
+                from behtml.references import related
+                value["reading"]=related(service.workspace,value,fields.get("view","stem"))
+            except (OSError,ValueError,ImportError,KeyError,TypeError,RuntimeError,sqlite3.Error):
+                value["reading"]={"matched":False,"notice":"当前无可用的版本引用，请核对资料及阅读视图。"}
     else:
         from retrieval_jobs import submit
         def encode_query(query,identity):

@@ -26,3 +26,9 @@ description: 将教材 PDF 或已完成的 BeMarkdown 转录包整理成分章 M
 ## 索引交接
 
 发布回执的 `index_handoff` 对应 textbooks。单份发布会登记并异步刷新；批量发布可传 defer_index=true，由主调度在小批结束时按涉及类别调用一次 `knowledge_index(action=sync, target=both)`。出现 needs_sync 时保留发布回执，用同一维护入口对账。用 status 分别核对资料、词法与语义就绪状态。
+
+## 原件阅读与预览交接
+
+完成批准和发布后按已审版本关联整册 PDF。目录里的实体页是物理页。印刷页另作说明，合成后记不得猜页码。只给转录作业 ID 或复用旧包时，仍要查备份及完整摘要，同名或仅有摘要前缀不足以证明同一版。
+
+分别记录资料发布、索引就绪、预览状态和内容审核。检查 preview_handoff 以及 behtml_status。若显示 pending、failed 或 needs_reconcile，保留成功部分，核对原件版本后只补对应预览，不重发 OCR 或重建索引。未审批的临时稿不能出现在正式目录。
