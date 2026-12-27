@@ -14,10 +14,16 @@ def verify_source(path, fingerprints):
         raise ValueError("原文件路径无效")
     if path.is_symlink() or not path.is_file():
         raise ValueError("原文件已变更：" + str(path))
-    if path.suffix.lower() in {".ppt", ".pptx"}:
-        with path.open("rb") as stream:
+    from htmlppt import MAGIC
+    with path.open("rb") as stream:
+        binary = path.suffix.lower() in {".ppt", ".pptx"} or stream.read(4) == MAGIC
+        if binary:
+            stream.seek(0)
             candidates = [hashlib.file_digest(stream, "sha256").hexdigest()]
-    else:
+            if (path.suffix.lower() == ".htmlppt" and
+                    source_fingerprint(path.name, [candidates[0], str(path.resolve()).casefold()]) in fingerprints):
+                return
+    if not binary:
         raw = path.read_bytes()
         if source_fingerprint(path.name,[hashlib.sha256(raw).hexdigest(),str(path.resolve()).casefold()]) in fingerprints:
             return
@@ -26,7 +32,7 @@ def verify_source(path, fingerprints):
         candidates = [hashlib.sha256(value.encode("utf8")).hexdigest() for value in {html, normalized}]
     if any(source_fingerprint(path.name, [digest]) in fingerprints for digest in candidates):
         return
-    if path.suffix.lower() in {".html", ".htmlppt"}:
+    if not binary:
         doc = PackageReader()
         doc.feed(html)
         if not doc.text and doc.articles:

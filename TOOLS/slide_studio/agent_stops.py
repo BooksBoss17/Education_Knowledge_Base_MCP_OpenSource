@@ -36,6 +36,9 @@ REASONS = {
     "unavailable": "无法连接到原客户端，请打开已绑定的聊天后重试。",
     "manual": "这个聊天没有可验证的停止通道，请在客户端停止旧任务。",
     "mismatch": "当前回合与原任务不符，已保留新消息，未操作其他回合。",
+    "observe_idle": "请让原聊天保持打开，输入框留空。确认空闲后会自动继续。",
+    "observe_minimized": "WorkBuddy 已最小化。请还原原聊天，确认空闲后会自动继续，无需重发。",
+    "idle_unknown": "未能确认原聊天空闲。请打开原聊天后重新检查，或在确认旧任务结束后手动继续。",
     "timeout": "还没有收到停止确认，请检查客户端。",
     "uncertain": "无法确认旧回合是否已结束，请检查客户端。",
     "offline": "专用会话连接已中断，请检查客户端或重新连接。",
@@ -62,6 +65,8 @@ def public(db, link):
         return None
     return dict(task=row["task"], host=row["host"], priority=row["priority"], phase=phase,
                 blocked=blocked, retry=row["reason"] not in ("manual", "offline"),
+                checkingIdle=row["reason"] in ("observe_idle","observe_minimized"),
+                checkOnly=row["reason"] in ("observe_idle","observe_minimized","idle_unknown"),
                 reason=REASONS.get(row["reason"], ""))
 
 
@@ -149,8 +154,9 @@ def receipt(store, task, lease, result):
             _finish(db, row, result)
         else:
             reason = result if result in REASONS else "uncertain"
-            db.execute("""UPDATE client_stops SET phase='manual',lease='',reason=?,updated=?
-                          WHERE task=?""", (reason, time.time(), task))
+            now=time.time()
+            db.execute("""UPDATE client_stops SET phase='manual',lease='',reason=?,updated=?,deadline=?
+                          WHERE task=?""", (reason, now, now, task))
 
 
 def _claim(store):
@@ -191,15 +197,82 @@ def _claim(store):
         return dict(row, lease=lease)
 
 
+# The WorkBuddy pairing protocol allows thread to be empty. In that case
+# never target a stop button. Recover legacy mismatch rows only if the
+# binding, cancelled task and originating window driver still agree.
+_OBSERVE = """SELECT s.*,l.proof_hash,m.wake FROM client_stops s
+    JOIN session_links l ON l.id=s.link AND l.host=s.host
+    JOIN session_messages m ON m.id=s.task AND m.link=s.link
+    LEFT JOIN client_turns t ON t.task=s.task
+    WHERE s.host='WorkBuddy' AND s.phase='manual' AND s.reason IN ('observe_idle','observe_minimized','mismatch')
+    AND l.state='bound' AND l.thread='' AND l.wake_endpoint='workbuddy:window'
+    AND m.state='cancelled' AND (t.task IS NULL OR
+        (t.link=s.link AND t.thread=l.thread AND t.endpoint=l.wake_endpoint))
+    AND EXISTS (SELECT 1 FROM session_messages q WHERE q.link=s.link AND q.state='scheduled')"""
+
+
+def _observe_idle(store):
+    import chat_delivery
+    import codex_notify
+    import session_link
+    due = _OBSERVE + " AND s.deadline<=? ORDER BY s.deadline LIMIT 1"
+    with store.db() as db:
+        if not db.execute(due, (time.time(),)).fetchone():
+            return
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        row = db.execute(due, (now,)).fetchone()
+        if not row:
+            return
+        age = now - row["updated"]
+        if not 0 <= age < 900:
+            db.execute("UPDATE client_stops SET reason='idle_unknown',lease='' WHERE task=?", (row["task"],))
+            session_link.touch(db,row["link"])
+            return
+        lease = uid()
+        db.execute("""UPDATE client_stops SET reason=CASE WHEN reason='mismatch' THEN 'observe_idle' ELSE reason END,
+                      lease=?,deadline=? WHERE task=?""",
+                   (lease,now+15,row["task"]))
+        if row["reason"]=="mismatch":
+            session_link.touch(db,row["link"])
+
+    # Never send or change focus from a probe. The regular delivery path
+    # revalidates the destination, draft and queue before it can type.
+    proofs = [session_link.digest(chat_delivery.window_marker(row["link"]))]
+    if row["wake"]=="sent":
+        proofs.append(session_link.digest(row["task"]))
+    if row["proof_hash"]:
+        proofs.append(row["proof_hash"])
+    result = codex_notify.workbuddy("idle", ",".join(proofs), row["task"])
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        current = db.execute(_OBSERVE + " AND s.task=? AND s.link=? AND s.lease=? AND s.deadline>?",
+                             (row["task"],row["link"],lease,now)).fetchone()
+        if not current or current["proof_hash"]!=row["proof_hash"]:
+            return
+        if result=="idle":
+            _finish(db,current,"ended")
+        else:
+            delay = 3 if age<30 else 8 if age<120 else 20
+            reason="observe_minimized" if result=="window_minimized" else "observe_idle"
+            db.execute("UPDATE client_stops SET reason=?,lease='',deadline=? WHERE task=?", (reason,now+delay,row["task"]))
+            if reason!=current["reason"]:
+                session_link.touch(db,current["link"])
+
+
 def dispatch_one(store):
     import codex_notify
     row = _claim(store)
     if not row:
-        return
+        return _observe_idle(store)
     result = "manual"
     try:
         endpoint = row["wake_endpoint"]
-        if row["origin"] != row["thread"] or row["endpoint"] != endpoint:
+        if (row["host"]=="WorkBuddy" and endpoint=="workbuddy:window" and not row["thread"]
+                and (row["origin"] is None or (row["origin"]=="" and row["endpoint"]==endpoint))):
+            result = "observe_idle"
+        elif row["origin"] != row["thread"] or row["endpoint"] != endpoint:
             result = "mismatch"
         elif row["host"] == "Codex" and endpoint == codex_notify.endpoint() and row["turn"]:
             result = codex_notify.invoke("stop", row["thread"], task=row["task"], turn=row["turn"])

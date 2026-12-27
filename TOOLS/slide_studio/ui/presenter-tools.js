@@ -1,3 +1,34 @@
+// The player is also bundled into offline presentations. Keep the icons self-contained.
+const presenterPaths = {
+  prev:"m14.5 5-7 7 7 7", next:"m9.5 5 7 7-7 7",
+  pointer:"M4 2.5 20 13l-7 .6 3.7 6.4-3.2 1.8-3.7-6.4L5 20Z",
+  pen:"m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M4 16l4 4",
+  erase:"M8 20 3 15a2 2 0 0 1 0-3l9-9a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-8 8H8Zm-1-12 9 9m-4 3h9",
+  caret:"m6 9 6 6 6-6",
+  lens:"M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5 5M7.5 10.5h6m-3-3v6",
+  smaller:"M8.5 12h7M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  larger:"M8.5 12h7M12 8.5v7M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  camera:"M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Zm12 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  note:"M5 3h14a1 1 0 0 1 1 1v11l-6 6H5q-1 0-1-1V4q0-1 1-1ZM8 8h8m-8 4h5m1 9v-6h6",
+  leave:"M10 4H5q-2 0-2 2v12q0 2 2 2h5m-1-8h12m-5-5 5 5-5 5",
+  close:"M6 6l12 12M6 18 18 6",
+  board:"M3 4h18v13H3zM7 13l3-3 2 2 4-5M8 21h8m-4-4v4",
+  step:"m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5m-18 5 9 5 9-5",
+};
+function presenterIcon(node, kind, label) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns,"svg"), path = document.createElementNS(ns,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  svg.classList.add("presenter-icon");
+  path.setAttribute("d",presenterPaths[kind]);
+  svg.append(path);
+  if (label) node.setAttribute("aria-label",label);
+  node.dataset.icon=kind;
+  node.replaceChildren(svg);
+  return node;
+}
+
 // Validate the tab before sampling its compositor, then crop out the letterbox.
 async function captureSlideTab(canvas) {
   const media = navigator.mediaDevices;
@@ -106,7 +137,7 @@ function lensMapURL() {
   return presenterLensMap;
 }
 
-function presenterLens(stage, button, activate) {
+function presenterLens(stage, controls, button, onChange) {
   const tools = document.createElement("div"), lens = document.createElement("div");
   tools.className = "lens-tools";
   lens.className = "slide-lens";
@@ -123,17 +154,23 @@ function presenterLens(stage, button, activate) {
   filter.id = "slide-zoom-" + crypto.getRandomValues(new Uint32Array(1))[0];
   lens.style.backdropFilter = 'url("#' + filter.id + '")';
   stage.append(defs, lens);
-  let preset = 200, side = 0, x, y, drag = null;
+  let large = false, side = 0, x, y, drag = null;
+  let availableWidth=0, availableHeight=0;
   function position(left, top) {
-    x = Math.max(0, Math.min(left, stage.clientWidth - side));
-    y = Math.max(0, Math.min(top, stage.clientHeight - side));
+    x = Math.max(0, Math.min(left, availableWidth - side));
+    y = Math.max(0, Math.min(top, availableHeight - side));
     lens.style.left = x + "px";
     lens.style.top = y + "px";
   }
   function resize() {
     if (lens.hidden) return;
+    // Reserve the space for the size buttons even when the toolbar is collapsed.
+    const edge = controls.getBoundingClientRect(), area = stage.getBoundingClientRect();
+    availableWidth = area.width - sizes.offsetWidth - 16;
+    availableHeight = edge.top - area.top - 8;
     const previous = side;
-    side = Math.min(preset, stage.clientWidth, stage.clientHeight);
+    const capacity=Math.max(1,Math.floor(Math.min(availableWidth,availableHeight)));
+    side = large ? Math.min(320,capacity) : Math.min(200,Math.max(1,Math.floor(capacity*.7)));
     lens.style.width = lens.style.height = side + "px";
     for (const element of [image, filter]) {
       element.setAttribute("width", side);
@@ -145,9 +182,11 @@ function presenterLens(stage, button, activate) {
   }
   const sizes = document.createElement("div");
   sizes.className = "lens-sizes";
+  sizes.setAttribute("role","group");
+  sizes.setAttribute("aria-label","放大框大小");
   const toggle = button("放大镜", () => setOpen(lens.hidden));
   toggle.className = "lens-toggle";
-  toggle.title = "开启或关闭局部放大（2 倍）";
+  presenterIcon(toggle, "lens", "放大镜");
   toggle.setAttribute("aria-pressed", "false");
   const closeButton = button("×", () => {
     setOpen(false);
@@ -156,36 +195,34 @@ function presenterLens(stage, button, activate) {
   });
   closeButton.className = "lens-close";
   closeButton.type = "button";
-  closeButton.title = "关闭放大镜";
-  closeButton.setAttribute("aria-label", closeButton.title);
+  presenterIcon(closeButton,"close","关闭放大镜");
   closeButton.onkeydown = event => {
     if (event.key === " " || event.key === "Enter") event.stopPropagation();
   };
   lens.append(closeButton);
   function setOpen(open) {
-    if (open) {
-      activate();
-      if (!image.hasAttribute("href")) image.setAttribute("href", lensMapURL());
-    }
-    lens.hidden = sizes.hidden = !open;
+    if (open === !lens.hidden) return;
+    if (open && !image.hasAttribute("href")) image.setAttribute("href", lensMapURL());
+    lens.hidden = !open;
+    onChange(open);
     drag = null;
     toggle.setAttribute("aria-pressed", String(open));
     resize();
   }
-  for (const [label, value] of [["中", 200], ["大", 320]]) {
-    const choice = button(label, () => {
-      preset = value;
+  for (const [label, big] of [["大",true],["小",false]]) {
+    const choice = button("", () => {
+      large = big;
       for (const other of sizes.children) other.setAttribute("aria-pressed", String(other === choice));
       resize();
     });
-    choice.setAttribute("aria-label", "放大镜：" + label);
-    choice.setAttribute("aria-pressed", String(preset === value));
+    presenterIcon(choice, big?"larger":"smaller", "放大镜：" + label);
+    choice.setAttribute("aria-pressed", String(large === big));
     sizes.append(choice);
   }
-  sizes.hidden = true;
-  tools.append(toggle, sizes);
+  lens.append(sizes);
+  tools.append(toggle);
   lens.onpointerdown = event => {
-    if (event.target === closeButton || !event.isPrimary || event.button !== 0) return;
+    if (event.target.closest("button,.lens-sizes") || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     lens.focus({preventScroll:true});
     drag = {id:event.pointerId, dx:event.clientX-x, dy:event.clientY-y};

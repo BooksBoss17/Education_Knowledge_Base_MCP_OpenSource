@@ -322,7 +322,12 @@ def normalize(deck, previous=None, *, authored=False):
                     raise FormulaFormatError("公式输入含有分式，请在 OMML 中提供对应的 m:f 结构")
             elif changed and kind in {"text", "rect", "ellipse", "line", "arrow", "table", "chart"}:
                 for label in re.split(r"[\n\t]", obj["text"]):
-                    check_display_text(label)
+                    try:
+                        check_display_text(label)
+                    except FormulaFormatError as error:
+                        raise FormulaFormatError(
+                            f"页 {page_id} 的对象 {key} 含公式。请单独使用公式框，保留说明文字。{error}"
+                        ) from error
             elif kind == "component" and (kind != prior.get("type") or obj["html"] != prior.get("html")):
                 parser = ComponentMath()
                 parser.feed(obj["html"])

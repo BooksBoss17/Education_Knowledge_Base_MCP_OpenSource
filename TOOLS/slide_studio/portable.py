@@ -88,6 +88,20 @@ def decode_assets(assets):
         yield head[5:-7], data
 
 
+def install_document(store, load, working_file, fingerprint):
+    # Assets, document and working-file binding must all roll back together.
+    with store.db() as db:
+        if hasattr(store, "prepare_write"):
+            store.prepare_write()
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        deck = load(db)
+        if working_file:
+            from save_as import open_working_file
+            return open_working_file(store, deck, *working_file, fingerprint, connection=db)
+        return store.create(deck, fingerprint, connection=db)
+
+
 def read_html(store, html, name, images=None, *, reopen=False, working_file=None):
     p = PackageReader()
     p.feed(html)
@@ -120,13 +134,16 @@ def read_html(store, html, name, images=None, *, reopen=False, working_file=None
         pack = json.loads("".join(p.text))
         d = pack["deck"]
         validate(d)
+        check(isinstance(pack.get("assets"), dict) and asset_ids(d) <= pack["assets"].keys(),
+              "文稿缺少内嵌素材，请使用完整文件")
         check_package_libraries(pack)
-        for mime, data in decode_assets(pack["assets"]):
-            store.asset(mime, data)
-        if working_file:
-            from save_as import open_working_file
-            return open_working_file(store, d, *working_file, fingerprint)
-        return store.create(d, fingerprint)
+
+        def load(db):
+            for mime, data in decode_assets(pack["assets"]):
+                store.asset(mime, data, connection=db)
+            return d
+
+        return install_document(store, load, working_file, fingerprint)
     if not legacy:
         check(Path(name).suffix.lower() == ".html" and p.has_markup, "请选择 HTML 网页或有效的可页幻灯片")
         d = blank(Path(name).stem[:160] or "网页")
@@ -282,6 +299,7 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None, progress
                 w=item["w"],
                 h=item["h"],
                 size=item["fontSize"],
+                font=item.get("font") or "system-ui",  # Preserve legacy PPT fallback.
             )
             for k in ("font", "color", "bold"):
                 if item.get(k):
@@ -391,6 +409,8 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None, progress
     if source and source.suffix.lower()==".ppt":
         notices.add("旧式 PPT 未能生成 OOXML 副本，媒体和旧式嵌入公式保留原外观。")
     d["importReport"] = sorted(notices)
+    from ppt_fonts import apply_import_fonts
+    apply_import_fonts(d)
     d["pptImportVersion"] = 2  # Native text + high-resolution WPS layers.
     if progress:
         progress(98,"正在保存幻灯片数据")

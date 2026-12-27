@@ -406,29 +406,20 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   function toggleTool(tool) {
     select(mode === tool ? "" : tool);
   }
+  const pointer = button("指针", () => select(""));
+  presenterIcon(pointer, "pointer", "指针");
   const pen = button("画笔", () => toggleTool("pen"));
   const erase = button("擦除", () => toggleTool("erase"));
-  for (const [tool, outline] of [
-    [pen, "m3 17 1-5L15 1l4 4L8 16l-5 1Zm9-13 4 4"],
-    [erase, "m3 11 8-8a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-7 7H8l-5-4a2 2 0 0 1 0-2ZM6 8l8 7m-4 2h9"],
-  ]) {
-    const ns = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
-    icon.setAttribute("viewBox", "0 0 21 20");
-    icon.setAttribute("aria-hidden", "true");
-    path.setAttribute("d", outline);
-    icon.append(path);
-    tool.prepend(icon);
-  }
+  presenterIcon(pen,"pen","画笔");
+  presenterIcon(erase,"erase","擦除");
   function settingsButton(tool, title) {
-    const trigger = button("▾", () => {
+    const trigger = button("", () => {
       const open = panel.hidden || mode !== tool;
       if (mode !== tool) select(tool);
       panel.hidden = !open;
       updateSettingsButton();
     });
-    trigger.title = title;
-    trigger.setAttribute("aria-label", title);
+    presenterIcon(trigger,"caret",title);
     return trigger;
   }
   const settings = settingsButton("pen", "画笔设置");
@@ -454,7 +445,6 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
     });
     swatch.style.setProperty("--swatch", value);
     swatch.setAttribute("aria-label", name);
-    swatch.title = name;
     swatch.setAttribute("aria-pressed", String(value === color));
     palette.append(swatch);
   }
@@ -489,6 +479,12 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
     width = value;
     mark(presets, value);
   });
+  presets.classList.add("ink-strokes");
+  for (const choice of presets.children) {
+    choice.setAttribute("aria-label",choice.textContent);
+    choice.textContent="";
+    choice.style.setProperty("--sample",Math.min(7,Number(choice.dataset.value))+"px");
+  }
   mark(presets, width);
   const modes = choices([["像素擦除", "pixel"], ["按笔画擦除", "stroke"]], value => {
     eraseMode = value;
@@ -515,18 +511,29 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   const penOptions = document.createElement("div"), eraseOptions = document.createElement("div");
   penOptions.append(palette, presets, penWidth.label);
   eraseOptions.append(modes, diameter.label, clearSlider.track);
-  panel.append(penOptions, eraseOptions);
-  tools.append(pen, settings, erase, eraseSettings, panel);
+  const heading=document.createElement("div");
+  heading.className="ink-panel-head";
+  const caption=document.createElement("strong");
+  const dismiss=presenterIcon(button("",()=>{
+    panel.hidden=true;
+    updateSettingsButton();
+    (mode==="pen"?settings:eraseSettings).focus({preventScroll:true});
+  }),"close","关闭笔迹设置");
+  heading.append(caption,dismiss);
+  panel.append(heading,penOptions,eraseOptions);
+  tools.append(pointer, pen, settings, erase, eraseSettings, panel);
   function select(tool) {
     end();
     mode = tool;
     ring.hidden = true;
+    caption.textContent = mode === "pen" ? "画笔" : "橡皮擦";
     penOptions.hidden = mode !== "pen";
     eraseOptions.hidden = mode !== "erase";
     const wasHidden = layer.hidden;
     layer.hidden = !tool && !pages.has(page);
     if (tool && wasHidden) repaint();
     layer.dataset.tool = tool;
+    pointer.setAttribute("aria-pressed", String(!tool));
     pen.setAttribute("aria-pressed", String(tool === "pen"));
     erase.setAttribute("aria-pressed", String(tool === "erase"));
     panel.hidden = true;
@@ -607,6 +614,9 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   }
   select("");
   return { tools, mount, resize, end, edits, select, whitePNG, get dirty() { return touched.size > 0; }, get enabled() { return !!mode; },
-    deactivate() { select(""); },
+    setLensActive(open) {
+      if (open) select("");
+      pointer.setAttribute("aria-pressed", String(!mode && !open));
+    },
     closeSettings() { panel.hidden = true; updateSettingsButton(); } };
 }

@@ -164,9 +164,9 @@ class ImportStore(Store):
         self.prepare_write()
         return super().asset(mime, content, connection=connection)
 
-    def create(self, deck, fingerprint=None, *, actor="导入"):
+    def create(self, deck, fingerprint=None, *, actor="导入", connection=None):
         self.prepare_write()
-        return super().create(deck, fingerprint, actor=actor)
+        return super().create(deck, fingerprint, actor=actor, connection=connection)
 
     def refresh_ppt_import(self, key, fingerprint, deck):
         self.prepare_write()

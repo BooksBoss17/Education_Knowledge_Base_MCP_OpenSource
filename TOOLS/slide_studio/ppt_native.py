@@ -181,9 +181,9 @@ def assemble(source, title, mode, materials):
                         warnings.update(messages)
                         if progress:
                             progress(5 + 86*n//reader.count, f"还原文字、图层和动画 · 第 {n} / {reader.count} 页")
-                if kind=="pptx":
-                    from ppt_native_fonts import retain
-                    retain(reader, document)
+                # Embedded fonts from the input are not a redistribution license.
+                from ppt_fonts import apply_import_fonts
+                apply_import_fonts(document)
                 warnings.update(reader.messages)
         except (BadZipFile, ParseError, EOFError, RecursionError, UnicodeError) as err:
             raise ValueError("无法读取文稿结构，请检查文件是否完整或是否加密。") from err

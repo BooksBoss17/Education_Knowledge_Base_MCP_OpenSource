@@ -15,7 +15,7 @@
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
-    "README.md": "9329cd5969f8d0e0495f3d5d9e4de33c161129027c8113f18365f0b7643c7302",
+    "README.md": "a983758c64122fc6bcb017012a9b19a07222ab8d14e22e514f7d2552ab3014e1",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
     "server.py": "0e232a15f35a89cfc8fc4f816981f2e1a6bb0daf2d239df1d657262852d2e896",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
@@ -49,7 +49,7 @@
     "SKILLS/textbook-import/SKILL.md": "f02dcad5588600f44fe0245da92da3243c5fcc8a3b21d7360d2db60f4a184c30",
     "SKILLS/curriculum-research-import/scripts/organize.py": "fda56fe12a2e6d38efb34025a0b68550d4060c7ebfd3f538681b96383e6dc020",
     "SKILLS/knowledge-checklist-import/SKILL.md": "039f05a991eda369475032983a10ceca6cf6eaee4da8e15d85956c508d1e7a0c",
-    "SKILLS/ppt-import/scripts/archive_ppt.py": "17e798098dc586df00dfffb1b0c00cc005c2b6a01164f280e3c736729b2b6f29",
+    "SKILLS/ppt-import/scripts/archive_ppt.py": "490e4c06dd7475492303c8c4ce3c8a30f0803a7ec85359a50551171c2b1eb301",
     "SKILLS/exercise-import/SKILL.md": "75a6f2e8e6960c4c0ddea412d57bb975d00e2646d8e863e581b537f71ebc9c0b",
     "SKILLS/ppt-import/SKILL.md": "67607a24c03ed15fd6097e8e1bde366a5bf21d42937ec97ebb4a1f6d6cf9dd96",
     "SKILLS/curriculum-research-import/SKILL.md": "c07a9f11e3a8200cc837db8bcd030499bb6e8adcf616d9704e174d2e4c1dd0b1",
@@ -61,7 +61,7 @@
   },
   "bundle_version": "0.20.0",
   "tool_manifests": {
-    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "747d4c0dcf814878a577d4fdc9c393d11b27ffb1ab5734610d9d3511fd36cd7e",
+    "TOOLS/slide_studio/RELEASE_MANIFEST.json": "f59fbad70af52b3dc87b513b115891e8fba0fa3cd60159fc97be42473a5f6597",
     "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "9775eb99c9fd43ac0b0d1cfb97aa7f2c23a374960aa00ce84c82d6ef1df441bb"
   },
   "version": "0.20.0"

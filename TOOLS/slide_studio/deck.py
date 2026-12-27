@@ -13,6 +13,7 @@ import component_resources as libraries
 from pptx_motion import valid_motion
 
 FORMAT = "classpage/1"
+MAX_HTML_CHARS = 16_000_000
 PLAYBACK_MODES = ("auto", "step", "interactive", "hybrid")
 DEFAULT_PAPER = "#FFFFFF"
 TYPES = {
@@ -167,6 +168,11 @@ def validate(deck):
         items = ordered(slide, "elements")
         check(len(items) <= 5000, "页面对象过多")
         for object_id, obj in items.items():
+            check(isinstance(obj, dict), f"对象 {object_id} 必须是包含 type 等字段的对象")
+            check(isinstance(obj.get("type"), str) and obj["type"] in TYPES,
+                  f"对象 {object_id} 的 type 无效。允许值为 " + ", ".join(sorted(TYPES)))
+            check(string(obj.get("name"), 500), f"对象 {object_id} 的 name 必须是最多 500 个字符的字符串")
+            check(string(obj.get("text")), f"对象 {object_id} 的 text 必须是字符串，图形可用空字符串")
             if "dependencies" in obj:
                 refs = obj["dependencies"]
                 check(obj.get("type") == "component" and bool(refs)
@@ -199,7 +205,10 @@ def validate(deck):
                 if "localPlayback" in obj:
                     check(obj["localPlayback"] in ("pause", "replay", "basic", "full"),
                           "局部播放控件应为 pause、replay、basic 或 full")
-                check(string(obj.get("html"), 2_000_000), "互动组件需要 HTML 源码")
+                source = obj.get("html")
+                check(isinstance(source, str), "互动组件需要 HTML 源码")
+                check(len(source) <= MAX_HTML_CHARS,
+                      f"互动组件 HTML 共 {len(source):,} 个字符，超过单个组件 {MAX_HTML_CHARS:,} 个字符的上限。请拆分组件或减少内嵌媒体。")
                 params, actions = obj.get("parameters", {}), obj.get("actions", [])
                 check(isinstance(params, dict) and len(params) <= 128 and all(
                     string(k, 80) and (type(v) is bool or number(v, -1e12, 1e12) or string(v, 8192))
@@ -208,12 +217,6 @@ def validate(deck):
                       all(string(a, 80) and a for a in actions) and len(actions) == len(set(actions)), "无效组件动作")
                 if "entryAction" in obj:
                     check(obj["entryAction"] in actions, "进入时动作必须在组件 actions 中声明")
-            check(
-                obj["type"] in TYPES
-                and string(obj["name"], 500)
-                and string(obj["text"]),
-                "无效对象",
-            )
             for field in ("x", "y", "rotation", "w", "h", "size"):
                 low = -100000 if field in ("x", "y", "rotation") else 0.01
                 if not number(obj.get(field), low, 100000):
@@ -275,7 +278,7 @@ def element(kind="text", **values):
             "fill": "transparent",
             "align": "left",
             "bold": False,
-            "font": "system-ui",
+            "font": "Times New Roman, Microsoft YaHei" if kind in ("text", "table", "formula") else "system-ui",
         },
         **values,
     )

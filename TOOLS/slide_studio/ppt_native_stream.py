@@ -1,13 +1,14 @@
-"""Import-only HTMLPPT byte writer. Preserve the canonical offline_pack byte stream."""
+"""Streaming offline HTML export and direct native HTMLPPT conversion."""
 from __future__ import annotations
 import base64
 import hashlib
 import json
 from deck import asset_ids, check
-from ppt_fonts import font_parts, included_families
+from ppt_fonts import font_rules
 from portable import offline_json, offline_parts
 from store import ASSET_MIMES
 import component_resources as libraries
+from htmlppt import stream_htmlppt
 
 BLOCK = 3 * 128 * 1024
 
@@ -32,14 +33,10 @@ def encoded(stream, put, expected=None):
 
 
 def stream_fonts(deck, put):
-    for i, family in enumerate(included_families(deck)):
+    for i, rule in enumerate(font_rules(deck)):
         if i:
             put(b"\n")
-        before, file, after = font_parts(family, True)
-        put(before.encode("utf8") + b"data:font/ttf;base64,")
-        with file.open("rb") as fp:
-            encoded(fp, put)
-        put(after.encode("utf8"))
+        put(rule.encode("utf8"))
 
 
 def stream_assets(db, deck, put, files=None):
@@ -117,7 +114,7 @@ class FileDestination:
                 check(materials.put(libraries.MIME, libraries.resource_bytes(ref)) == aid, "资源摘要不一致")
         if self.progress:
             self.progress(99, "正在生成 HTMLPPT 文件")
-        self.digest = stream_offline(self.output, None, frozen, files=files,
+        self.digest = stream_htmlppt(self.output, None, frozen, files=files,
                                      poll=getattr(self.progress, "check", None))
         self.report = frozen.get("importReport", [])
         return self.digest

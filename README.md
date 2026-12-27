@@ -31,7 +31,7 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 ## 可页幻灯片工具与语音提供方
 
-可页核心 1.16.1 与知识库插件 1.8.0 在完整模式下提供 14 项工具。基础连接包保留六项文稿工具。完整模式可批量转换 PPT、PPTX，预览离线资源，分步编辑并导出 HTML 或 HTMLPPT，保留黑板和批注。可选的 WPS 兼容模式和浏览器截图需要相应的本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
+可页核心 1.26.36 与知识库插件 1.9.0 在完整模式下提供 14 项工具。基础连接包保留六项文稿工具。完整模式可批量转换 PPT、PPTX，预览离线资源，分步编辑并导出离线 HTML 或二进制 HTMLPPT，兼容早期文本 HTMLPPT，保留黑板和批注。可选的 WPS 兼容模式和浏览器截图需要相应的本机程序。[可页工具说明](TOOLS/slide_studio/README.md)
 
 可在同一文本框内修改文字与行内公式。交互演示由操作者接管后，翻页保留当前结果。制作物理演示时可选用[可页物理演示技能](SKILLS/keye-physics-demonstrations/SKILL.md)。
 

@@ -31,7 +31,7 @@ def overview(store):
     now=time.time()
     with store.db() as db:
         rows=db.execute("""WITH links AS (
-            SELECT deck,'agent' AS kind,state,host,label,id AS link FROM session_links
+            SELECT deck,CASE WHEN wake_endpoint LIKE 'private:%' THEN 'private' ELSE 'agent' END AS kind,state,host,label,id AS link FROM session_links
               WHERE state='bound' OR (state='pairing' AND expires>?)
             UNION ALL
             SELECT deck,'api','enabled','API',model,NULL FROM api_model_presence WHERE expires>?

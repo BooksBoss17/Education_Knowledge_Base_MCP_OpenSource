@@ -9,6 +9,9 @@ let transport, end, seq = 0, submitted = false;
 const pending = new Map();
 let startedTurn = null, completed = null;
 function reminder(task) {
+  return "来自可页的留言（"+task+"）。用原凭据调用 studio_session_receive（timeout=0）领取，确认后按用户要求处理。回写可页后在本聊天显示问题与完整答复，保留分段和公式，不要只报完成。已打断则停止。";
+}
+function previousReminder(task) {
   return "可页有新留言（"+task+"）。请用本聊天已有的凭据调用 studio_session_receive，确认并处理，回复后结束本轮。若已打断，立即结束本轮。";
 }
 function message(line) {
@@ -73,7 +76,7 @@ async function stopTurn() {
   const target=turns.find(t=>t.id===input.turn);
   if(!target)return "mismatch";
   const users=target.items.filter(i=>i.type==="userMessage");
-  if(users.length!==1 || users[0].content.length!==1 || users[0].content[0].text!==reminder(input.task))return "mismatch";
+  if(users.length!==1 || users[0].content.length!==1 || ![reminder(input.task),previousReminder(input.task)].includes(users[0].content[0].text))return "mismatch";
   const finished=endStatus(target.status);
   if(finished)return finished;
   if(target.status!=="inProgress" || turns[0].id!==input.turn)return "mismatch";
@@ -109,6 +112,8 @@ async function run() {
   if(input.action==="stop")return stopTurn();
   if(input.action!=="notify")throw Error("action");
   if(r.thread.status.type!=="idle")return "busy";
+  // An RPC can finish after the pre-submit watchdog already reported a safe retry.
+  if(done)return "unavailable";
   submitted=true;
   const reply=await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:reminder(input.task),text_elements:[]}]});
   startedTurn=reply?.turn?.id;

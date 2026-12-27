@@ -48,7 +48,7 @@ function studioTextMotion(face, object, step, spec, frames, finished) {
   Object.assign(content.style, {
     height: "100%",
     fontFamily: getComputedStyle(face).fontFamily,
-    fontSize: object.size + "px",
+    fontSize: face.style.fontSize || object.size + "px",
     fontWeight: object.bold ? "bold" : "normal",
     color: object.color,
     textAlign: object.align,

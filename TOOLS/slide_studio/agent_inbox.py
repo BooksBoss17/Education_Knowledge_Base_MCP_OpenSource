@@ -50,10 +50,13 @@ def view(db, deck, room, profile=""):
     stop = agent_stops.public(db, channel[8:]) if channel.startswith("session:") else None
     if stop and stop["blocked"]:
         messages.sort(key=lambda item: item["id"] != stop["priority"])
+    def waiting_item(m):
+        ctx = json.loads(m["context"])
+        return dict(id=m["id"], text=m["summary"], slide=ctx["slide"],
+                    scope=ctx.get("scope","page"), adaptive=bool(ctx.get("adaptive")))
     return dict(channel=channel, head=head, stop=stop,
                 current=next((m["summary"] for m in messages if m["id"] == head), ""),
-                waiting=[dict(id=m["id"], text=m["summary"], slide=json.loads(m["context"])["slide"])
-                         for m in messages if m["state"] == "scheduled"])
+                waiting=[waiting_item(m) for m in messages if m["state"] == "scheduled"])
 
 
 def _set(db, deck, channel, item, phase, note="", *, base=None, context=None):
@@ -204,7 +207,15 @@ def submit(store, data, profile=""):
                 base = revision
             text = data["message"]
             ctx = data["context"]
-            check(isinstance(ctx, dict) and "apiProfile" not in ctx, "无效的发送上下文")
+            check(isinstance(ctx, dict) and "apiProfile" not in ctx and "profileRevision" not in ctx and "nativeResult" not in ctx, "无效的发送上下文")
+            check(profile or "apiEffort" not in ctx, "请先连接 API 模型")
+            if "documentAttachments" in ctx:
+                check(profile and channel=="api:"+profile,"文件附件仅可在连接 API 后发送。")
+                from model_profiles import verified
+                spec=db.execute("SELECT options,verified FROM model_profiles WHERE id=?",(profile,)).fetchone()
+                check(verified(spec),"请先在「配置 API」中测试识图能力。")
+                from native_attachments import validate_files
+                validate_files(db,ctx["documentAttachments"])
             if channel.startswith("session:"):
                 result = session_link.send_locked(db, store, deck, room, channel[8:], uid(), text, base, ctx,
                                                   deferred=deferred)
@@ -214,6 +225,14 @@ def submit(store, data, profile=""):
                                message=text, base=base, context=dict(ctx))
                 if profile:
                     command["context"]["apiProfile"] = profile
+                    model=db.execute("SELECT revision,model,endpoint,options FROM model_profiles WHERE id=?",(profile,)).fetchone()
+                    if model:
+                        import reasoning
+                        config=reasoning.normalize(dict(endpoint=model["endpoint"],model=model["model"],**json.loads(model["options"])))
+                        command["context"]["profileRevision"]=model["revision"]
+                        command["context"]["apiEffort"]=reasoning.validate(config,ctx.get("apiEffort",config["effort"]))
+                    else:
+                        check("apiEffort" not in ctx,"API 配置已删除")
                 else:
                     command["dockRoom"] = room
                 result = store.transact(deck, command, connection=db, deferred=deferred)

@@ -40,10 +40,57 @@ function slideNavigationKey(event, pointerRange = null) {
   return key;
 }
 
+// Also serialized into the two sandboxed slide frames. Keep this self-contained.
+// Observe contacts without cancelling the strokes, sliders or drags they drive.
+function guardPresenterHold(...roots) {
+  const events = new AbortController();
+  const listen = (name, handler) => {
+    for (const root of roots) root.addEventListener(name, handler, {capture:true, signal:events.signal});
+  };
+  const contactInput = e => e.pointerType === "touch" || e.pointerType === "pen" ||
+    e.sourceCapabilities?.firesTouchEvents;
+  let press;
+  function near(e) {
+    return press && (press.up == null || e.timeStamp - press.up < 750) &&
+      Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 24;
+  }
+  listen("pointerdown", e => {
+    if (!e.isPrimary) return;
+    // A driver can emit a secondary mouse down while the finger is still resting.
+    if (e.button === 2 && near(e) && press.up == null) return;
+    press = contactInput(e) && e.button === 0
+      ? {id:e.pointerId, x:e.clientX, y:e.clientY, start:e.timeStamp} : null;
+  });
+  function finish(e) {
+    if (press && e.pointerId === press.id) press.up = e.timeStamp;
+  }
+  listen("pointerup", finish);
+  listen("pointercancel", finish);
+  listen("contextmenu", e => {
+    // Some WebViews report a MouseEvent after the contact has ended.
+    if (!contactInput(e) && !(e.button === 2 && near(e))) return;
+    if (near(e)) press.menu = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  });
+  listen("click", e => {
+    if (!e.detail || !near(e)) return;
+    const held = press.menu || (e.currentTarget !== window &&
+      (press.up ?? e.timeStamp) - press.start >= 500);
+    press = null;
+    if (!held) return;
+    // Releasing a stationary long press must not advance the slide.
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  });
+  return () => events.abort();
+}
+
 /* Interactive content runs in a document with a separate, opaque origin. */
 const StudioComponent = (() => {
   // Register after the embedded page has installed its own keyboard handlers.
-  const frameNavigation = `addEventListener("load", () => {
+  const frameNavigation = `(${guardPresenterHold.toString()})(window);
+  addEventListener("load", () => {
     const navigationKey = ${slideNavigationKey.toString()};
     let pointerRange = null;
     addEventListener("pointerdown", event => {
@@ -53,6 +100,16 @@ const StudioComponent = (() => {
       if (event.target === pointerRange) pointerRange = null;
     }, true);
     addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.isComposing && !event.repeat &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+          !document.querySelector("dialog[open]") && !document.fullscreenElement) {
+        // The page may consume Escape in a later handler, e.g. to close a tool.
+        requestAnimationFrame(() => {
+          if (!event.defaultPrevented && !document.querySelector("dialog[open]"))
+            parent.postMessage({type:"studio-web-exit"}, "*");
+        });
+        return;
+      }
       const key = navigationKey(event, pointerRange);
       if (!key || document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -116,12 +173,30 @@ const StudioComponent = (() => {
         x:event.clientX / innerWidth, y:event.clientY / innerHeight}, "*");
     }, {capture:true, passive:false});
   }
+  function frameWheel(manual, deltaFor) {
+    addEventListener("contextmenu", event => {
+      event.preventDefault();
+      parent.postMessage({type:"studio-contextmenu", x:event.clientX/innerWidth, y:event.clientY/innerHeight}, "*");
+    });
+    addEventListener("load", () => addEventListener("wheel", event => {
+      const delta = deltaFor(event), root = document.scrollingElement;
+      if (!delta || document.querySelector("dialog[open]")) return;
+      // The document itself can scroll even with the default overflow:visible.
+      if (root && root.scrollHeight > root.clientHeight + 1 &&
+          !/^(hidden|clip)$/.test(getComputedStyle(root).overflowY)) return;
+      const advance = () => parent.postMessage({type:"studio-wheel", delta}, "*");
+      if (manual) setTimeout(() => { if (!event.defaultPrevented) advance(); }, 0);
+      else { event.preventDefault(); advance(); }
+    }, {passive:false}), {once:true});
+  }
+  function presenterBridge(manual) {
+    return frameNavigation + "("+frameWheel.toString()+")("+manual+","+slideWheelDelta.toString()+");";
+  }
   async function loadWebPage(frame, url, presenting, scope) {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-    const bridge = presenting ? "<script>" + frameNavigation +
-      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" :
+    const bridge = presenting ? "<script>" + presenterBridge(true) + "<\/script>" :
       frame.inert ? "" : "<script>("+editorZoomEvents.toString()+")();<\/script>";
     try {
       const response = await fetch(url);
@@ -150,9 +225,9 @@ const StudioComponent = (() => {
     return frame;
   }
   function editorFrameEvents() {
-    let pointer=null;
+    let pointer=null, area=false;
     function tell(op,e) {
-      parent.postMessage({type:"keye-editor-component",op,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
+      parent.postMessage({type:"keye-editor-component",op,pointer:e.pointerId,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
         hasControls:op==="menu" && !!document.querySelector('button,input,select,textarea,[role="button"],[role="slider"]')}, "*");
     }
     // A pointer can enter a sandboxed frame without entering its parent layer.
@@ -167,16 +242,40 @@ const StudioComponent = (() => {
       if(!e.relatedTarget){lastEnter=-Infinity;tell("leave",e);}
     },true);
     addEventListener("pointerdown",e=>{
-      if(e.button===0)tell("select",e);
-      if(e.button===2){pointer=e.pointerId;document.documentElement.setPointerCapture(pointer);tell("start",e);}
+      area=e.altKey && !e.ctrlKey && !e.metaKey && e.button===0;
+      if(area){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }else if(e.button===0)tell("select",e);
+      if(area){
+        pointer=e.pointerId;
+        document.documentElement.setPointerCapture(pointer);
+        tell("area-left",e);
+      }
     },true);
     addEventListener("pointermove",e=>{
-      if(e.pointerId===pointer)tell("move",e);
-      else signalHover(e);
+      if(e.pointerId===pointer){
+        if(area)e.stopImmediatePropagation();
+        tell("move",e);
+      }else signalHover(e);
     },true);
-    addEventListener("pointerup",e=>{if(e.pointerId===pointer){pointer=null;tell("end",e);}},true);
-    addEventListener("pointercancel",e=>{if(e.pointerId===pointer){pointer=null;tell("cancel",e);}},true);
-    addEventListener("contextmenu",e=>{e.preventDefault();tell("menu",e);},true);
+    function finish(e){
+      if(e.pointerId!==pointer)return;
+      pointer=null;
+      if(area)e.stopImmediatePropagation();
+      tell(e.type==="pointerup"?"end":"cancel",e);
+    }
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])addEventListener(type,finish,true);
+    addEventListener("keydown",e=>{
+      if(area && pointer!==null && e.key==="Escape"){
+        tell("cancel",{clientX:0,clientY:0});
+        pointer=null;
+      }
+    },true);
+    addEventListener("click",e=>{
+      if(area && e.detail){e.preventDefault();e.stopImmediatePropagation();}
+    },true);
+    addEventListener("contextmenu",e=>{e.preventDefault();if(!area || !e.button)tell("menu",e);},true);
   }
   // This function is serialised into the sandbox. Explicit state only: never
   // scrape inputs, HTML or the storage of a live page.
@@ -338,7 +437,7 @@ const StudioComponent = (() => {
     }
     if (state?.local && !state.bar) state.bar = localControls(frame, state.local);
   });
-  function create(obj, live, wheelNavigation = false, editing = false, resume = null, assetURL = null) {
+  function create(obj, live, wheelNavigation = false, editing = false, resume = null, assetURL = null, preview = false) {
     if (!live) {
       const card = document.createElement("div");
       card.className = "component-card";
@@ -362,17 +461,8 @@ const StudioComponent = (() => {
     );
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
-    const manualWheel = mode === "interactive" || mode === "hybrid";
     const wheelBridge = wheelNavigation
-      ? frameNavigation + slideWheelDelta.toString() +
-        ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
-        "const delta=slideWheelDelta(event);if(!delta)return;" +
-        (manualWheel
-          ? "setTimeout(()=>{if(!event.defaultPrevented)parent.postMessage({type:'studio-wheel',delta},'*')},0);"
-          : "event.preventDefault();parent.postMessage({type:'studio-wheel',delta},'*');") +
-        "},{passive:false}),{once:true});" +
-        "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});"
-      : "";
+      ? presenterBridge(mode === "interactive" || mode === "hybrid") : "";
     const local = (mode === "step" || mode === "auto") && obj.localPlayback;
     const config = [mode, resume?.value ?? null, !!obj.rememberState &&
       (mode === "interactive" || mode === "hybrid"), !resume?.manual, !!local];
@@ -385,6 +475,10 @@ const StudioComponent = (() => {
       "window.studioParams=" +
       params +
       setup +
+      // Let the child finish the Escape key sequence before removing its frame.
+      (preview ? "addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing)e.preventDefault()},true);" +
+        "addEventListener('keyup',e=>{if(e.key==='Escape'&&!e.isComposing&&e.isTrusted)" +
+        "requestAnimationFrame(()=>parent.postMessage({type:'keye-preview-close'},'*'))},true);" : "") +
       wheelBridge + (editing ? ";("+editorZoomEvents.toString()+")();("+editorFrameEvents.toString()+")();" : "");
     const head =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +

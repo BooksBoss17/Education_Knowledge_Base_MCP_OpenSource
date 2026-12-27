@@ -14,7 +14,7 @@ def tool_list(shared):
     entry = by_name["studio_import"]
     entry["description"] = (
         "单份用 path，批量用 paths，二选一。PPT 和 PPTX 默认用可页原生转换，无需 WPS。"
-        "单份还接受 HTMLPPT、HTML 或独立网页，导入不执行网页脚本。"
+        "单份还接受二进制或旧文本 HTMLPPT、HTML 或独立网页，导入不执行网页脚本。"
         "默认加入可页文稿库，单份返回 id。operation=convert 仅写 HTMLPPT，须给已有的工作区内 directory。"
         "批量仅接受 PPT 和 PPTX，以输入顺序返回 results，逐项检查 state、id 或 file。"
         "仅在用户确认原稿及同目录视频可信时设置 local_video=true。"
@@ -39,6 +39,10 @@ def tool_list(shared):
                       "description": "加入库时复用同名同内容的 PPT 工作稿及已有编辑。默认创建独立副本。"},
         },
     }
+    export = by_name["studio_export"]
+    note = " HTML 可在浏览器独立放映。新版 .htmlppt 为二进制工作文件，请用可页 1.26.36 或更新版本。"
+    if not export["description"].endswith(note):
+        export["description"] += note
     # The knowledge host supplies its own initialization message. Put the
     # live editing protocol on the corresponding tools so it remains visible.
     edit = by_name["studio_edit"]

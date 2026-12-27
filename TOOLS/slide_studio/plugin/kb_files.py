@@ -11,6 +11,7 @@ from deck import check
 from import_queue import ImportJob, ImportQueue, ImportStore, MAX_FILES, PRESENTATIONS
 from portable import export_suffix, filename, import_ppt
 from ppt_native_stream import stream_offline
+from htmlppt import stream_htmlppt
 from save_as import ConversionOutput
 from studio import convert_presentation, import_path
 
@@ -82,6 +83,8 @@ def _same(old, new, digest, archive):
     with old.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() == digest:
             return True
+    if old.suffix.lower() == ".htmlppt":
+        return False
     # Older Windows exports used CRLF for the player shell.
     with old.open("r", encoding="utf8") as x, new.open("r", encoding="utf8") as y:
         return _equal_streams(x, y)
@@ -116,7 +119,9 @@ def export_document(store, access, args, *, archive=False):
             else:
                 with store.db() as db:
                     db.execute("BEGIN")
-                    if os.name == "nt" and doc.get("pptEngine") != "native":
+                    if suffix == ".htmlppt":
+                        digest = stream_htmlppt(f, db, doc)
+                    elif os.name == "nt" and doc.get("pptEngine") != "native":
                         # Existing HTML and component decks use text-mode line
                         # endings. Native PPT conversion has a canonical byte stream.
                         text = _WindowsText(f)

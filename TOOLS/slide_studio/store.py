@@ -14,6 +14,7 @@ import session_link
 import agent_activity
 import web_cache
 import document_history
+import revision_content
 import workspace_connections
 import model_profiles
 import component_resources as libraries
@@ -81,6 +82,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS requests(deck TEXT, id TEXT, payload TEXT, response TEXT, PRIMARY KEY(deck,id));
             CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,deck TEXT,context TEXT,message TEXT,state TEXT,reply TEXT);
             CREATE TABLE IF NOT EXISTS workspace_options(name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+            -- A delivery receipt outlives its editable/deletable copy.
+            CREATE TABLE IF NOT EXISTS guide_deliveries(
+                digest TEXT PRIMARY KEY, deck TEXT NOT NULL UNIQUE, refreshed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE, opened_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pinned_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE);
             CREATE TRIGGER IF NOT EXISTS remove_deck_pin AFTER DELETE ON decks BEGIN
@@ -114,14 +118,14 @@ class Store:
                     CASE NEW.actor WHEN '新建' THEN '新建' WHEN '复制副本' THEN '复制副本'
                                    WHEN '内置示例' THEN '添加示例' ELSE '加入幻灯片库' END);
             END;
-            CREATE TRIGGER IF NOT EXISTS file_changes_edit AFTER UPDATE OF revision ON decks
+            DROP TRIGGER IF EXISTS file_changes_edit;
+            CREATE TRIGGER IF NOT EXISTS file_changes_rename AFTER UPDATE OF revision ON decks
                 WHEN NEW.revision!=OLD.revision BEGIN
                 INSERT INTO file_changes(title,action,detail)
-                SELECT json_extract(v.body,'$.title'),
-                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN '重命名' ELSE '保存修改' END,
-                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN json_extract(p.body,'$.title') ELSE '' END
+                SELECT json_extract(v.body,'$.title'),'重命名',json_extract(p.body,'$.title')
                 FROM versions v JOIN versions p ON p.deck=v.deck
-                WHERE v.deck=NEW.id AND v.revision=NEW.revision AND p.revision=OLD.revision AND v.body!=p.body;
+                WHERE v.deck=NEW.id AND v.revision=NEW.revision AND p.revision=OLD.revision
+                  AND json_extract(v.body,'$.title')!=json_extract(p.body,'$.title');
             END;
             CREATE TABLE IF NOT EXISTS disk_locations(deck TEXT PRIMARY KEY, path TEXT NOT NULL, label TEXT NOT NULL);
             CREATE TRIGGER IF NOT EXISTS disk_location_deleted AFTER DELETE ON decks BEGIN
@@ -212,8 +216,9 @@ class Store:
                            "parallel" if rows["ppt_parallel"] == 1 else "serial"}
 
     def workspace_options(self, changes=None, *, connection=None):
-        options = {"grid": True, "compact": False, "liveComponents": True,
-                   "sendSelection": True, "holdEnterToCancel": True, **agent_activity.PREFERENCES}
+        options = {"grid": True, "autoSnap": True, "darkToolbar": False, "compact": False, "liveComponents": True,
+                   "sendSelection": True, "holdEnterToCancel": True, "resetScopeOnPageChange": True,
+                   **agent_activity.PREFERENCES}
         widths = {"railWidth", "panelWidth"}
         with (self.db() if connection is None else nullcontext(connection)) as db:
             if changes is not None:
@@ -302,7 +307,7 @@ class Store:
             if not self._pristine_ppt_cache(db,key,fingerprint):
                 return key
             self.verify_assets(db,deck)
-            db.execute("INSERT INTO versions VALUES(?,1,?,?)", (key,dump(deck),"更新 PPT 转换"))
+            db.execute("INSERT INTO versions VALUES(?,1,?,?)", (key,dump(revision_content.snapshot(db,key,deck)),"更新 PPT 转换"))
             db.execute("UPDATE decks SET revision=1,undo='[[0,1]]',redo='[]' WHERE id=?", (key,))
             # Reopening a PPT is not a user save. Keep the original revision
             # available without consuming a rollback slot on editor close.
@@ -315,20 +320,26 @@ class Store:
         normalize(deck)
         key = uid()
         db.execute("INSERT INTO decks VALUES(?,0,'[]','[]')", (key,))
-        db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(deck), actor))
+        db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(revision_content.snapshot(db,key,deck)), actor))
         return key
 
-    def initialize_home(self, example_factory):
-        # Never bind the installer-owned file as an editable source. The copy,
-        # its assets and the first-run marker must commit or roll back together.
+    def initialize_home(self, example_factory, *, guide_digest=None):
+        """Deliver a changed bundled guide once, including to pre-existing libraries."""
         with self.db() as db:
-            if db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone():
+            def delivered():
+                if guide_digest is not None:
+                    return db.execute("SELECT 1 FROM guide_deliveries WHERE digest=?", (guide_digest,)).fetchone()
+                return db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone()
+
+            if delivered():
                 return
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount:
+            if delivered():  # Another window may have completed delivery while we waited.
                 return
-            if (db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() or
-                    db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone()):
+            first = db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount
+            existing = (not first or db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() is not None
+                        or db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone() is not None)
+            if existing and guide_digest is None:
                 return
             sample = example_factory()
             deck = sample.get("deck", sample)
@@ -338,13 +349,30 @@ class Store:
                 for mime, data in decode_assets(sample["assets"]):
                     self.asset(mime, data, connection=db)
             self.verify_assets(db, deck)
-            self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
+            key = self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
+            if guide_digest is not None:
+                if existing:
+                    # Archive only an untouched bundled original. A matching title is
+                    # never sufficient. Edits, pins, file links and active rooms win.
+                    db.execute("""
+                        UPDATE deck_listing SET hidden=1 WHERE hidden=0 AND deck IN (
+                          SELECT d.id FROM decks d JOIN versions v ON v.deck=d.id AND v.revision=0
+                          WHERE d.id<>? AND d.revision=0 AND v.actor='内置教程'
+                            AND json_extract(v.body,'$.title')='可页上手指南'
+                            AND NOT EXISTS (SELECT 1 FROM pinned_decks WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM working_files WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM source_locations WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM feedback WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM session_links WHERE deck=d.id AND state IN ('bound','pairing'))
+                            AND NOT EXISTS (SELECT 1 FROM editor_room_leases WHERE deck=d.id)
+                        )""", (key,))
+                db.execute("INSERT INTO guide_deliveries VALUES (?,?,?)", (guide_digest, key, int(existing)))
 
-    def create(self, deck, fingerprint=None, *, actor="导入"):
+    def create(self, deck, fingerprint=None, *, actor="导入", connection=None):
         if deck.get("format") == "classpage/1":
             libraries.bind(deck, "classpage/1")
         validate(deck)
-        with self.db() as db:
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             if fingerprint:
                 if not db.in_transaction:
                     db.execute("BEGIN IMMEDIATE")
@@ -357,6 +385,79 @@ class Store:
             if fingerprint:
                 db.execute("INSERT INTO opened_sources VALUES(?,?)", (fingerprint, key))
         return key
+
+    # A newly opened local file has a synced revision but no explicit save yet.
+    # Never use decks.revision here: it may include unsaved edits.
+    _SAVED_WORKS = """
+        SELECT d.id AS deck, v.revision, v.body
+        FROM decks d
+        LEFT JOIN document_saves s ON s.deck=d.id AND s.saved_ms>0
+        LEFT JOIN working_file_sync w ON w.deck=d.id
+        JOIN versions v ON v.deck=d.id AND v.revision=coalesce(s.revision,w.revision)
+        WHERE NOT EXISTS (SELECT 1 FROM guide_deliveries g WHERE g.deck=d.id)
+    """
+
+    @staticmethod
+    def _work_steps(slide, oid):
+        # Keep the object's own actions. Page entrances, timings for other
+        # objects, and group membership belong to the source slide.
+        return [s for s in slide["steps"] if s["target"]==oid and s["effect"]=="component"]
+
+    def saved_works(self):
+        """Build the picker on demand without copying media or opening decks."""
+        seen = set()
+        items = []
+        with self.db() as db:
+            db.execute("BEGIN")
+            rows = db.execute(self._SAVED_WORKS + """
+                AND instr(v.body, '"component"')>0
+                ORDER BY s.saved_ms DESC, d.rowid DESC""")
+            for key, rev, body in rows:
+                doc = json.loads(body)
+                for number, pid in enumerate(doc["order"], 1):
+                    slide = doc["slides"][pid]
+                    for oid in slide["order"]:
+                        obj = slide["elements"][oid]
+                        if obj["type"] != "component":
+                            continue
+                        html = obj["html"]
+                        if isinstance(html, str):
+                            webgl = any(k in html for k in ("THREE.", "WebGLRenderer", "<model-viewer", "BABYLON."))
+                        else:
+                            # Large sources are already content-addressed. Do not
+                            # inflate their stored parts for a list of names.
+                            webgl = False
+                        steps = self._work_steps(slide, oid)
+                        behavior = {k: obj[k] for k in ("parameters","dependencies","actions","entryAction",
+                                    "playbackMode","localPlayback","rememberState","poster","asset") if k in obj}
+                        behavior["steps"] = [{k:v for k,v in step.items() if k!="target"} for step in steps]
+                        identity = (revision_content.source_digest(obj),
+                                    hashlib.sha256(json.dumps(behavior, sort_keys=True, ensure_ascii=False).encode()).digest())
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        model = webgl or any(dep["id"].split("@")[0] in {"three","orbit-controls","gltf-loader"}
+                                             for dep in obj.get("dependencies", ()))
+                        items.append(dict(deck=key, revision=rev, page=pid, object=oid, number=number,
+                                          title=doc["title"], slide=slide["title"], name=obj["name"],
+                                          kind="3D 模型" if model else "互动演示"))
+        return items
+
+    def saved_work(self, key, revision, page, oid):
+        """Return one self-contained object from the exact saved revision."""
+        with self.db() as db:
+            db.execute("BEGIN")
+            found = db.execute(self._SAVED_WORKS + " AND d.id=? AND v.revision=?",
+                               (key, revision)).fetchone()
+            check(found, "来源课件已更新或删除，请刷新本机作品。")
+            doc = json.loads(found["body"])
+            slide = doc["slides"].get(page)
+            obj = slide and slide["elements"].get(oid)
+            check(obj and obj["type"]=="component", "未找到这件作品，请刷新后重试。")
+            single = {"slides":{page:{"elements":{oid:obj}}}}
+            revision_content.hydrate(db, key, single)
+            self.verify_assets(db, single)
+            return {"component":obj, "steps":self._work_steps(slide, oid)}
 
     def library(self):
         with self.db() as db:
@@ -372,6 +473,9 @@ class Store:
                 SELECT d.id, d.revision, json_extract(v.body,'$.title') AS title,
                        json_array_length(v.body,'$.order') AS pages, h.opened_ms,
                        (h.opened_ms IS NULL AND v.actor='内置教程' AND v.revision=0) AS unread_guide,
+                       (h.opened_ms IS NULL AND v.revision=0 AND d.id=(
+                            SELECT deck FROM guide_deliveries WHERE refreshed=1 ORDER BY rowid DESC LIMIT 1
+                       )) IS TRUE AS updated_guide,
                        coalesce(pin.seq,0) AS pin_order,
                        d.rowid AS created_order, v.rowid AS modified_order,
                        m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden,
@@ -412,6 +516,9 @@ class Store:
 
     @staticmethod
     def log_change(db, key, action, detail=""):
+        # Saves are represented exclusively by document checkpoints.
+        if action=="保存文件":
+            return
         event=db.execute("""INSERT INTO file_changes(title,action,detail)
             SELECT json_extract(v.body,'$.title'),?,? FROM decks d JOIN versions v
             ON v.deck=d.id AND v.revision=d.revision WHERE d.id=?""",(action,detail,key))
@@ -591,7 +698,7 @@ class Store:
             "SELECT body FROM versions WHERE deck=? AND revision=?", (key, revision)
         ).fetchone()
         check(row, "未找到幻灯片版本")
-        deck=json.loads(row[0])
+        deck=revision_content.hydrate(db, key, json.loads(row[0]))
         from ppt_richtext import hydrate
         hydrate(db,key,deck)
         return normalize(deck)
@@ -615,7 +722,9 @@ class Store:
                 "feedback": [
                     {**dict(r), "context": json.loads(r["context"])}
                     for r in db.execute(
-                        "SELECT id,context,message,state,reply FROM feedback WHERE deck=? ORDER BY rowid",
+                        """SELECT f.id,f.context,f.message,f.state,f.reply,r.rowid AS chatOrder,r.updated AS chatUpdated,r.steps AS chatSteps
+                           FROM feedback f LEFT JOIN agent_runs r ON r.deck=f.deck AND r.id=f.id
+                           WHERE f.deck=? ORDER BY f.rowid""",
                         (key,),
                     )
                 ],
@@ -658,6 +767,7 @@ class Store:
         req = cmd["request"]
         check(isinstance(req, str) and 0 < len(req) <= 100, "缺少请求 ID")
         packed = json.dumps(cmd, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        receipt = revision_content.edit_receipt(cmd, packed)
         with (self.db() if connection is None else nullcontext(connection)) as db:
             if connection is None:
                 db.execute("BEGIN IMMEDIATE")
@@ -666,7 +776,7 @@ class Store:
                 (key, req),
             ).fetchone()
             if seen:
-                check(seen[0] == packed, "请求 ID 已用于其他操作")
+                check(seen[0] in (packed, receipt), "请求 ID 已用于其他操作")
                 return json.loads(seen[1])
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
             check(meta, "幻灯片不存在")
@@ -749,6 +859,7 @@ class Store:
                     total+=asset[1]
                 check(total<=32*1024*1024,"图片附件合计超过 32 MB")
                 page = self.version(db, key, base)["slides"].get(ctx["slide"])
+                ctx = session_link.marked_context(ctx, page)
                 check(
                     page
                     and isinstance(ctx["selection"], list)
@@ -801,7 +912,7 @@ class Store:
                     raise Conflict("意见已处理或不存在")
             db.execute(
                 "INSERT INTO versions VALUES(?,?,?,?)",
-                (key, rev + 1, dump(cur), str(cmd.get("actor", "agent"))[:100]),
+                (key, rev + 1, dump(revision_content.snapshot(db,key,cur)), str(cmd.get("actor", "agent"))[:100]),
             )
             db.execute(
                 "UPDATE decks SET revision=?,undo=?,redo=? WHERE id=?",
@@ -811,7 +922,7 @@ class Store:
                 agent_activity.finish_feedback(db, key, cmd, rev + 1)
             result["revision"] = rev + 1
             db.execute(
-                "INSERT INTO requests VALUES(?,?,?,?)", (key, req, packed, dump(result))
+                "INSERT INTO requests VALUES(?,?,?,?)", (key, req, receipt, dump(result))
             )
             return result
 

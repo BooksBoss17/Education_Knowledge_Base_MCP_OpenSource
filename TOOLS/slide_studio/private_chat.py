@@ -195,9 +195,15 @@ class Session(threading.Thread):
                 finally:
                     if self.client:
                         self.client.close()
-        except Exception:
+        except Exception as exc:
             if not self.closed.is_set():
-                error = "专用会话中断。请检查本机客户端登录和连接，重新连接后再提交此条。"
+                if isinstance(exc, OSError) and not self.client:
+                    reason="未能启动本机客户端，请检查安装和运行权限。"
+                elif isinstance(exc, runtime.Offline):
+                    reason="本机客户端没有返回有效结果，请检查该客户端的登录和模型设置。"
+                else:
+                    reason="处理留言时发生异常。"
+                error = "专用会话中断。"+reason+"请在可页重新连接后再提交。原聊天未绑定。"
         finally:
             if self.lease:
                 agent_stops.receipt(self.store, self.task, self.lease, "offline")

@@ -1,10 +1,16 @@
-# 可页核心 1.16.1 与知识库插件 1.8.0
+# 可页核心 1.26.36 与知识库插件 1.9.0
 
 项目作者（GitHub 账号）[BooksBoss17](https://github.com/BooksBoss17)
 
-公开清单的 `version` 延续桌面核心版本，`adapter_version` 是插件独立版本。这里的 1.8.0 对应新适配器，前一版公开清单中的 1.9.0 表示旧桌面核心。两种编号独立。完整模式在 Windows 安装时从仓库内的 `StudioVideo.cs` 本地编译旧视频转换助手。若缺少编译器或媒体组件，受影响的视频会按导入提示保留原片或封面。
+公开清单的 `version` 延续桌面核心版本，`adapter_version` 是插件独立版本。播放组件使用 1.26.37。宿主版本保持 0.20.0。完整模式在 Windows 安装时从仓库内的 `StudioVideo.cs` 本地编译旧视频转换助手。若缺少编译器或媒体组件，受影响的视频会按导入提示保留原片或封面。
 
 基础连接包可查阅资源、创建、查看、编辑、导出文稿和查看文稿库。原生导入、打包、快照及协作需要完整模式。完整模式通过教育知识库 MCP 提供 14 项 `studio_*` 工具。重新连接后查看 `studio_catalog(section="authoring")`。使用桌面可页时，二者默认共用当前 Windows 用户的可页文稿库。自定义库请让两端使用相同的 `CLASSPAGE_STUDIO_HOME`。不要求启动桌面可页，也无需另外登记一份独立 MCP。
+
+基于可页 1.26.36，包含新版放映组件和播放器。支持早期文本 HTMLPPT、原生二进制工作文件和离线 HTML。通过 `studio_export(format="htmlppt")` 保存可编辑工作文件，使用 `format="html"` 生成可在浏览器中独立放映的文件。两种产物保留同一份文稿和素材。请使用导出功能完成转换，不要仅改后缀。
+
+新版工作文件需可页 1.26.36 或更新版本。仅打开旧稿不会改写文件。普通网页按整页导入，和可页自导出的可编辑 HTML 分开处理。文稿缺件、内容损坏和同名冲突会报错，无法用缓存补齐。新导入的演示文稿使用内置开源字体，旧文稿自带字体继续保留。仅对有明确授权的字库做网页子集化。
+
+完整安装按版本安装 uharfbuzz 0.57.0。仅基础连接时，缺少此依赖会为用到的中文字体嵌入完整的开源字库，导出的 HTML 可能较大。
 
 ## 导入和转换
 
@@ -13,7 +19,7 @@
 | 加入文稿库并取得可编辑 ID | `studio_import(path="文稿/示例.pptx")` |
 | 复用同一工作稿 | `studio_import(path="文稿/示例.pptx", reuse=true)` |
 | 批量加入文稿库 | `studio_import(paths=["甲.ppt","乙.pptx"])` |
-| 只生成自包含 HTMLPPT | `studio_import(paths=["甲.ppt","乙.pptx"], operation="convert", directory="输出")` |
+| 只生成二进制 HTMLPPT | `studio_import(paths=["甲.ppt","乙.pptx"], operation="convert", directory="输出")` |
 | 显式使用 WPS 演示 | `studio_import(path="旧稿.ppt", engine="wps")` |
 | 用可页修改已有 HTMLPPT | `studio_import(path="输出/甲.htmlppt")` |
 

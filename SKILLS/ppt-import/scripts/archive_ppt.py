@@ -235,6 +235,35 @@ def keye_installation(location):
     return python,studio
 
 
+def is_native(path):
+    require(path.is_file() and path.resolve(strict=True) == path.absolute(), "文稿不可重定向")
+    with path.open("rb") as f:
+        return f.read(4) == b"PK\x03\x04"
+
+
+def native_tool(path, output=None):
+    converter = bundled_converter()
+    require(converter, "二进制工作文件需要随教育 MCP 安装可页知识库插件 1.9.0 或更新版本")
+    python, direct = converter
+    cmd = [python, "-I", "-B", "-X", "utf8", direct,
+           "inspect-native" if output is None else "render", "--input", path]
+    if output is not None:
+        cmd.extend(["--output", output])
+    proc = subprocess.run(cmd, capture_output=True, timeout=600)
+    require(proc.returncode == 0, "原生文稿校验或导出失败：" +
+            proc.stderr.decode("utf8", errors="replace")[-400:])
+    return json.loads(proc.stdout) if output is None else None
+
+
+def validate_pair(work, web):
+    native = inspect_pack(work)
+    html = inspect_pack(web)
+    require(html["player_sha256"], "离线 HTML 缺少播放器")
+    if native["player_sha256"] is None:
+        native["player_sha256"] = html["player_sha256"]
+    require(native == html, "两份导出的文稿、素材或播放器不一致，请重新导出同一修订")
+
+
 def convert(root,args):
     staged=prepare(root,args.source,direct=True)
     args.job=staged["job"]
@@ -242,22 +271,37 @@ def convert(root,args):
     source=Path(staged["source"])
     output=folder/(source.stem+".htmlppt")
     html=output.with_suffix(".html")
-    if not output.exists():
-        bundled = None if args.keye or os.environ.get("EKB_KEYE_HOME") else bundled_converter()
-        python,studio = bundled or keye_installation(args.keye)
-        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+    for existing in (output, html):
+        require(existing.resolve() == existing.absolute() and not existing.is_symlink(), "成品路径不可重定向")
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        candidate = output
+        if not output.exists():
+            bundled = None if args.keye or os.environ.get("EKB_KEYE_HOME") else bundled_converter()
+            python,studio = bundled or keye_installation(args.keye)
             candidate=Path(scratch)/"converted.htmlppt"
             command=[python, *(["-I"] if bundled else []), "-B","-X","utf8",studio,"convert","--input",source,"--output",candidate]
             run=subprocess.run(command,capture_output=True,encoding="utf8",errors="replace")
             require(run.returncode==0 and candidate.is_file(),"可页直转失败："+run.stderr[-1000:])
-            immutable_file(output,lambda path:shutil.copyfile(candidate,path))
-    # Keye's standalone player and editable data are in the same document.
-    if not html.exists():
-        immutable_file(html,lambda path:shutil.copyfile(output,path))
+        if candidate != output or not html.exists():
+            before = digest(candidate)
+            web = html
+            if not html.exists():
+                web = Path(scratch)/"converted.html"
+                if is_native(candidate):
+                    native_tool(candidate, web)
+                else:
+                    shutil.copyfile(candidate, web)
+            digest_web = digest(web)
+            validate_pair(candidate, web)
+            require(before == digest(candidate) and digest_web == digest(web), "验证期间成品已变化")
+            if candidate != output:
+                immutable_file(output,lambda path:shutil.copyfile(candidate,path))
+            if web != html:
+                immutable_file(html,lambda path:shutil.copyfile(web,path))
     try:
         return audit_result(root,args)
     except ValueError as error:
-        raise ValueError(f"成品检查未通过，暂存于 {folder}，job={args.job}。{error}") from error
+        raise ValueError(f"成品需检查或修订，保留已生成的文稿：{error}") from error
 
 
 MARKER=b"<script type='application/json' id='classpage-data'>"
@@ -296,22 +340,31 @@ def check_formula(obj,location):
 
 
 def inspect_pack(path):
-    with path.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as body:
-        start=body.find(MARKER)
-        require(start>=0 and body.find(MARKER,start+1)<0,"需要可页原生单文件导出")
-        end=body.find(b"</script>",start+len(MARKER))
-        require(end>start,"导出文件不完整")
-        data=json.loads(body[start+len(MARKER):end])
-        shell=hashlib.sha256(re.sub(br"<meta name='keye-copy' content='[0-9a-f-]+'>",b"",body[:start]))
-        shell.update(body[end:])
-    deck=data["deck"]; assets=data["assets"]
-    require(deck["format"]=="classpage/1" and deck["order"],"可页文稿为空或格式不支持")
-    types={}
-    for key,url in assets.items():
-        head,content=url.split(",",1)
-        require(head.startswith("data:") and head.endswith(";base64"),"检测到外置资产")
-        require(hashlib.sha256(base64.b64decode(content,validate=True)).hexdigest()==key,"素材内容与 ID 不符")
-        types[key]=head
+    shell = None
+    if is_native(path):
+        require(path.suffix.lower()==".htmlppt", "浏览器版必须是真正的 HTML，请重新导出")
+        data = native_tool(path)
+        deck, types = data["deck"], data["types"]
+    else:
+        with path.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as body:
+            start=body.find(MARKER)
+            require(start>=0 and body.find(MARKER,start+1)<0,"需要可页原生单文件导出")
+            end=body.find(b"</script>",start+len(MARKER))
+            require(end>start and body.find(b"Classpage.playOffline()",end)>end and
+                    body[-64:].strip().lower().endswith(b"</html>"),"导出文件缺少离线播放器或不完整")
+            data=json.loads(body[start+len(MARKER):end])
+            shell=hashlib.sha256(re.sub(br"<meta name='keye-copy' content='[0-9a-f-]+'>",b"",body[:start]))
+            shell.update(body[end:])
+        deck=data["deck"]
+        types={}
+        for key,url in data["assets"].items():
+            head,content=url.split(",",1)
+            require(head.startswith("data:") and head.endswith(";base64"),"检测到外置资产")
+            require(hashlib.sha256(base64.b64decode(content,validate=True)).hexdigest()==key,"素材内容与 ID 不符")
+            types[key]=head
+    assets=types
+    require(deck["format"] in ("classpage/1","classpage/2") and deck["order"],"可页文稿为空或格式不支持")
+    require(all(f["asset"] in types for f in deck.get("pptFonts",[])), "内嵌字体缺失")
     def ordered(obj,field):
         order=obj["order"];items=obj[field]
         require(len(order)==len(items) and set(order)==set(items),f"无效层序/页序：{field}")
@@ -323,7 +376,8 @@ def inspect_pack(path):
         equations=0
         for oid,obj in ordered(s,"elements"):
             equations+=check_formula(obj,f"{path.name} {sid}/{oid}")
-            refs.extend(obj.get(k) for k in ("asset","poster"))
+            refs.extend(obj.get(k) for k in ("asset","poster","pptOriginalMedia"))
+            refs.extend(dep["asset"] for dep in obj.get("dependencies",[]))
             if obj["type"] in {"audio","video"}:
                 require(obj.get("asset") in assets,f"{sid} 媒体未内嵌")
                 media+=1
@@ -335,7 +389,7 @@ def inspect_pack(path):
     identity=hashlib.sha256(json.dumps([deck,types],sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
     for notice in deck.get("importReport",[]):
         require(not ("未能解析为 OMML" in notice), f"{path.name} 需修正公式：{notice}")
-    return {"content_sha256":identity,"player_sha256":shell.hexdigest(),"pages":pages,
+    return {"content_sha256":identity,"player_sha256":shell.hexdigest() if shell is not None else None,"pages":pages,
             "import_report":deck.get("importReport",[])}
 
 
@@ -347,9 +401,13 @@ def audit(root,args):
         files=list(folder.glob("*."+fmt))
         require(len(files)==1,f"该修订应有唯一的 .{fmt} 导出")
         file=files[0]
+        require(file.resolve()==file.absolute() and file.is_file(),"成品路径不可重定向")
         before=digest(file); parsed=inspect_pack(file)
         require(before==digest(file),"读取期间导出已改变")
         if pack is not None:
+            require(parsed["player_sha256"],"缺少网页播放器")
+            if pack["player_sha256"] is None:
+                pack["player_sha256"]=parsed["player_sha256"]
             require(pack==parsed,"两份导出的文稿、素材或播放器不一致，请重新导出同一修订")
         pack=parsed
         copies[fmt]={"file":file.name,"sha256":before}

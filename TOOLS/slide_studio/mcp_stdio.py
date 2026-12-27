@@ -7,6 +7,7 @@ import sys
 import threading
 
 import session_link
+import chat_delivery
 
 from authoring import ANIMATION_GUIDANCE
 from equations import OMML_RULE
@@ -167,7 +168,22 @@ def invoke_tool(store, name, args, stop=None):
     return {"content":content}
 
 
+def transport_tools():
+    # Keep the standard 14-tool schema for all other servers and clients.
+    for name,(desc,schema) in TOOLS.items():
+        if name=="session_receive" and chat_delivery.MAX_WAIT>chat_delivery.STANDARD:
+            desc=desc.replace("最多 45 秒",f"本连接最多 {chat_delivery.MAX_WAIT} 秒")
+            props=dict(schema["properties"])
+            props["timeout"]=dict(props["timeout"],maximum=chat_delivery.MAX_WAIT)
+            schema=dict(schema,properties=props)
+        yield {"name":"studio_"+name,"description":desc,"inputSchema":schema}
+
+
+# Optional readiness notification for an installed, managed desktop client.
+on_tools_list = None
+
 def serve(store):
+    global on_tools_list
 
     output_lock = threading.Lock()
     waits_lock = threading.Lock()
@@ -208,15 +224,20 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.8.0",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.26.36",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
-                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide. For live multi-step work use studio_edit(id,command) with op='task': action='begin' with unique request gives taskId (for paired work use the received feedbackId as taskId and include credential instead). Send action='progress' with taskId, slide and optional object/total, then action='step' with taskId, base, fresh request and edits per atomic step. Use returned revision as next base. Check action='status', stop on cancellation. End with action='finish' or 'fail' (paired work ends with studio_session_reply without repeating steps)."}
+                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide. For live multi-step work use studio_edit(id,command) with op='task': action='begin' with unique request gives taskId (for paired work use the received feedbackId as taskId and include credential instead). Send action='progress' with taskId, slide and optional object/total, then action='step' with taskId, base, fresh request and edits per atomic step. Use returned revision as next base. Check action='status', stop on cancellation. End with action='finish' or 'fail' (paired work ends with studio_session_reply without repeating steps). For a paired request include the full user-facing reply in studio_session_reply and show that complete answer in this same chat, not just a receipt. Follow the returned next field; never show credentials."}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":
-                    result = {"tools":[{"name":"studio_"+name,"description":desc,"inputSchema":schema}
-                                       for name,(desc,schema) in TOOLS.items()]}
+                    result = {"tools":list(transport_tools())}
+                    if on_tools_list:
+                        try:
+                            on_tools_list()
+                        except OSError:
+                            pass
+                        on_tools_list = None
                 elif method == "tools/call":
                     name = msg["params"]["name"].removeprefix("studio_")
                     args = msg["params"].get("arguments",{})

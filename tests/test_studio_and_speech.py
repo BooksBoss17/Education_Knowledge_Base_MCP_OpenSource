@@ -66,6 +66,7 @@ def test_studio_public_stdio(tmp_path):
                          directory=str(workspace), mode="auto")
             assert (batch["completed"],batch["failed"]) == (1,0)
             converted = Path(batch["results"][0]["file"])
+            assert converted.read_bytes().startswith(b"PK\x03\x04")
             assert converted.parent == workspace and converted.suffix == ".htmlppt"
             assert call("studio_import", path=str(converted))["id"]
             created = call("studio_create", title="Public Studio Test", width=900, height=600)
@@ -78,7 +79,7 @@ def test_studio_public_stdio(tmp_path):
             exported = workspace/"Public Studio Test.html"
             assert exported.is_file()
             assert call("studio_import", path=str(exported))["id"]
-            # Same offline format, opened via the Keye presentation extension.
+            # Legacy text-based working files remain importable.
             slide_file = exported.with_suffix(".htmlppt")
             slide_file.write_bytes(exported.read_bytes())
             imported = call("studio_import", path=str(slide_file))["id"]
@@ -94,6 +95,7 @@ def test_studio_public_stdio(tmp_path):
             assert page["webPage"] == hashlib.sha256(source).hexdigest()
             assert page["elements"] == {}
             out = Path(call("studio_export", id=key, directory=str(workspace), format="htmlppt")["file"])
+            assert out.read_bytes().startswith(b"PK\x03\x04")
             assert out == web.with_suffix(".htmlppt") and web.read_bytes() == source
             imported = call("studio_import", path=str(out))["id"]
             assert call("studio_inspect", id=imported, slide=pages[0]["id"])["slide"] == page

@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from deck import Conflict, check
+from htmlppt import read_document, stream_htmlppt
 from portable import filename, offline_pack, source_fingerprint
 from equations import normalize
 from store import dump
@@ -77,6 +78,30 @@ class ConversionOutput:
             raise ValueError("保存记录失败，文件仍在转换文件夹中：" + path.name) from err
 
 
+def export_htmlppt(store, key, state, dest):
+    """MCP export: publish one complete snapshot without taking ownership of its path."""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".keye-", delete=False) as output:
+            tmp = Path(output.name)
+            with store.db() as db:
+                db.execute("BEGIN")
+                digest = stream_htmlppt(output, db, state["deck"])
+        with ConversionOutput() as pending, store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current_deck(store, db, key, state["revision"])
+            if os.path.lexists(dest):
+                check(dest.is_file() and not dest.is_symlink() and _digest(dest) == digest,
+                      "导出目标已存在且内容不同，请选择新目录")
+            else:
+                pending.publish(tmp, dest, digest)
+            db.execute("INSERT OR REPLACE INTO disk_locations VALUES(?,?,?)", (key, str(dest), "导出文件"))
+            store.log_change(db, key, "导出", str(dest))
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 def record_output(db, path, digest, previous=None):
     # Saving edits to an imported original must not turn it into a disposable
     # output. Only advance an existing record if its prior bytes also match.
@@ -123,9 +148,9 @@ def legacy_source_for_path(db, path, fingerprint):
     return None
 
 
-def open_working_file(store, deck, path, digest, fingerprint):
+def open_working_file(store, deck, path, digest, fingerprint, *, connection=None):
     normalize(deck)
-    with store.db() as db:
+    with (store.db() if connection is None else nullcontext(connection)) as db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
         if _digest(path) != digest:
@@ -165,7 +190,8 @@ def open_working_file(store, deck, path, digest, fingerprint):
                 raise Conflict("幻灯片库和原文件都有新修改。请从主页打开库内版本，另存为后再处理原文件。")
             undo = json.loads(meta["undo"]) + [[revision,revision+1]]
             revision += 1
-            db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(deck),"重新打开原文件"))
+            from revision_content import snapshot
+            db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(snapshot(db,key,deck)),"重新打开原文件"))
             db.execute("UPDATE decks SET revision=?,undo=?,redo='[]' WHERE id=?",(revision,dump(undo),key))
         bind_working_file(db,key,path,digest,revision,fingerprint)
         document_history.saved(db,key,revision,explicit=False)
@@ -182,10 +208,8 @@ def refresh_working_file(store,key):
             if digest is None:
                 return "原文件已移动或删除，当前打开的是幻灯片库中的版本"
             if digest != row["digest"]:
-                from portable import read_html
-                raw = path.read_bytes()
-                read_html(store,raw.decode("utf-8-sig"),path.name,reopen=True,
-                          working_file=(path,hashlib.sha256(raw).hexdigest()))
+                with path.open("rb") as source:
+                    read_document(store, source, path.name, reopen=True, working_file=(path, digest))
         except (OSError,ValueError,KeyError,TypeError) as error:
             return "已保留库内版本："+str(error)
 
@@ -344,9 +368,8 @@ def _publish(store, db, target, deck, revision, path, expected, action, *, conve
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".keye-",delete=False) as output:
             tmp = Path(output.name)
-            if converted and deck.get("pptEngine")=="native":
-                from ppt_native_stream import stream_offline
-                digest=stream_offline(output,db,deck,target,poll=poll)
+            if path.suffix.lower() == ".htmlppt":
+                digest = stream_htmlppt(output, db, deck, target, poll=poll)
             else:
                 payload=offline_pack(store.pack_deck(db,deck),target).encode("utf8")
                 digest=hashlib.sha256(payload).hexdigest()

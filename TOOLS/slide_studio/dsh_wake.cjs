@@ -119,15 +119,17 @@ exports.apply = function (ctx, config) {
     try {
       const conn=library(), now=Date.now()/1000;
       const item=conn.prepare(`SELECT m.id,m.link,l.thread FROM session_messages m JOIN session_links l ON l.id=m.link
-        WHERE l.state='bound' AND l.wake_endpoint=? AND m.state='queued' AND m.retry_at<=?
-          AND m.wake IN ('ready','busy','dispatching') AND NOT EXISTS
+        WHERE l.state='bound' AND l.host='DSH' AND l.wake_endpoint=? AND m.state='queued' AND m.retry_at<=?
+          AND m.wake IN ('ready','busy')
+          AND NOT EXISTS (SELECT 1 FROM client_stops s WHERE s.link=m.link AND s.phase IN ('requested','running','receipt','manual'))
+          AND NOT EXISTS
           (SELECT 1 FROM session_messages p WHERE p.link=m.link AND p.rowid<m.rowid AND p.state IN ('queued','offered','received'))
         ORDER BY m.rowid LIMIT 1`).get(route,now);
       if (!item) return;
       const state=await ctx.sessionController.state({sessionId:item.thread},stop.signal);
       if(stop.signal.aborted)return;
       if(state.running || state.queue?.length || state.pendingInput?.length) {
-        conn.prepare("UPDATE session_messages SET wake='busy',retry_at=? WHERE id=? AND state='queued' AND retry_at<=?")
+        conn.prepare("UPDATE session_messages SET wake='busy',retry_at=? WHERE id=? AND state='queued' AND wake IN ('ready','busy') AND retry_at<=?")
             .run(now+2,item.id,now);
         return;
       }
@@ -135,8 +137,10 @@ exports.apply = function (ctx, config) {
       conn.exec("BEGIN IMMEDIATE");
       try {
         const claimed=conn.prepare(`UPDATE session_messages SET wake='dispatching',retry_at=?
-            WHERE id=? AND state='queued' AND retry_at<=? AND EXISTS(SELECT 1 FROM session_links
-            WHERE id=? AND state='bound' AND wake_endpoint=? AND thread=?)`)
+            WHERE id=? AND state='queued' AND wake IN ('ready','busy') AND retry_at<=?
+            AND NOT EXISTS(SELECT 1 FROM client_stops s WHERE s.link=session_messages.link AND s.phase IN ('requested','running','receipt','manual'))
+            AND EXISTS(SELECT 1 FROM session_links
+            WHERE id=session_messages.link AND id=? AND state='bound' AND host='DSH' AND wake_endpoint=? AND thread=?)`)
             .run(now+30,item.id,now,item.link,route,item.thread);
         if(!claimed.changes){conn.exec("ROLLBACK");return;}
         conn.prepare(`INSERT OR REPLACE INTO client_turns(task,link,thread,endpoint,turn,started)
@@ -146,8 +150,10 @@ exports.apply = function (ctx, config) {
       let outcome="sent";
       try {
         const receipt=await ctx.sessionController.prompt({sessionId:item.thread,requestId,mode:"queue",
-          content:[{type:"text",text:"可页有新留言（"+item.id+"）。用本聊天绑定凭据调用 studio_session_receive（timeout 0），确认后处理并用 studio_session_reply 回写，然后结束回合。若已打断，立即结束本轮。"}]},stop.signal);
-        if (!receipt?.accepted) outcome="busy";
+          content:[{type:"text",text:"可页有新留言（"+item.id+"）。用本聊天绑定凭据调用 studio_session_receive（timeout 0），确认后处理并用 studio_session_reply 回写，在原聊天展示本条完整答复再结束回合。若已打断，立即结束本轮。"}]},stop.signal);
+        // Missing acknowledgement may follow an accepted prompt. Only an explicit
+        // refusal is safe to retry, with exactly the same request id.
+        if (receipt?.accepted!==true) outcome=receipt?.accepted===false ? "busy" : "uncertain";
       } catch { outcome="uncertain"; }
       if (!stop.signal.aborted) {
         conn.prepare("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'").run(outcome,now+15,item.id);

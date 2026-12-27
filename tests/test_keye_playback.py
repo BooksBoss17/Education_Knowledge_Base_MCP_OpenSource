@@ -41,9 +41,21 @@ def test_keye_presenter_and_rich_text(tmp_path, monkeypatch):
     data = []
     for ext in ("html", "htmlppt"):
         path = Path(call("export", id=doc["id"], directory=".", format=ext)["file"])
-        body = path.read_text(encoding="utf8")
-        assert all(key in body for key in ("studioIntroSignal", "studioClock", "StudioRichText"))
-        data.append(body)
+        if ext == "html":
+            body = path.read_text(encoding="utf8")
+            assert all(key in body for key in ("studioIntroSignal", "studioClock", "StudioRichText"))
+            marker = "<script type='application/json' id='classpage-data'>"
+            data.append(json.loads(body.split(marker, 1)[1].split("</script>", 1)[0]))
+        else:
+            import hashlib
+            import zipfile
+            with zipfile.ZipFile(path) as z:
+                meta = json.loads(z.read("manifest.json"))
+                assert meta["format"] == "keye-htmlppt/1"
+                raw = z.read("deck.json")
+                assert hashlib.sha256(raw).hexdigest() == meta["deckSha256"]
+                assert not meta["assets"] and set(z.namelist()) == {"manifest.json", "deck.json"}
+                data.append({"deck": json.loads(raw), "assets": {}})
         restored = call("import", path=path.name)
         page = call("inspect", id=restored["id"], slide="p1")
         assert "richTextEditing" in page

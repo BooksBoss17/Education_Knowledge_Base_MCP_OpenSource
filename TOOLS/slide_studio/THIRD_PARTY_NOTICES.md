@@ -10,7 +10,7 @@
 
 WPS 演示、Chrome、Edge 和 Agent 客户端由使用者安装。其使用及许可适用各自供应方的条款。
 
-中文备用字库采用 Noto Sans SC 和 Noto Serif SC。字体文件和对应的 SIL Open Font License 随软件置于 `ui/fonts`。导出文件内嵌字库时一并携带许可。[字体来源](https://github.com/google/fonts/tree/main/ofl)
+字族来源和授权见下文，以及 [字体清单](ui/fonts/open-fonts.json)。
 
 插件包含 mathtypejx 的 MTEF 读取模块，许可见 keye_mtef/LICENSE。Python、olefile 和 lxml 使用教育 MCP 的运行环境，参见该环境的发行元数据。[MTEF 读取器](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70) · [olefile](https://pypi.org/project/olefile/) · [lxml](https://pypi.org/project/lxml/)
 
@@ -18,4 +18,17 @@ WPS 演示、Chrome、Edge 和 Agent 客户端由使用者安装。其使用及�
 
 可页使用 [mtx-decompressor 1.9.0](https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c) 解读原稿所带的 EOT 字体。该组件按 Mozilla Public License 2.0 提供。原始发行模块未经修改，来源、版本及校验值保存在 [provenance.json](ui/vendor/mtx-decompressor/provenance.json)。可查阅[许可全文](ui/vendor/mtx-decompressor/LICENSE)和上方链接中的对应版本源码。
 
-组件与文稿中的字体分别适用各自许可。可页不在安装包中分发用户的字体。原件中可读取且具备可编辑嵌入标志的字形保留在对应文稿内，浏览器仅按文稿临时加载，不在系统安装。
+组件与文稿中的字体分别适用各自许可。可页不在安装包中分发用户的字体。新版 PPT 导入映射到随包开放字族；旧 HTMLPPT 中已有的 EOT 仍可按文稿临时加载，不安装到系统。
+
+## 随包字族与网页子集
+
+安装包提供以下原始字体文件。各字体独立采用 SIL Open Font License 1.1。完整版权、保留名称与许可条件随每个字族提供，见 ui/fonts 下的对应 OFL 文本。文件来源、版本提交和摘要见同目录 open-fonts.json。字体的许可与可页程序的 AGPL 许可分别适用。
+
+- [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 与 [Noto Serif SC](https://github.com/google/fonts/tree/main/ofl/notoserifsc)，保留 Adobe、Google 及相关权利人原声明。
+- [霞鹜文楷](https://github.com/lxgw/LxgwWenKai)，Copyright 2021–2026 LXGW，Copyright 2020 The Klee Project Authors。仅对浏览器内显示的字形按随附许可的额外授权做子集化，不将子集制成可安装的桌面字体。
+- [马善政毛笔楷书](https://github.com/google/fonts/tree/main/ofl/mashanzheng)，Copyright 2018 The MaShanZheng Project Authors。
+- [Carlito](https://github.com/google/fonts/tree/main/ofl/carlito)，Copyright 2013 The Carlito Project Authors。原始字形按样式使用。
+- [Comic Neue](https://github.com/google/fonts/tree/main/ofl/comicneue)，Copyright 2014 The Comic Neue Project Authors。
+- [STIX Two Math](https://github.com/google/fonts/tree/main/ofl/stixtwomath)，Copyright 2001–2021 The STIX Fonts Project Authors。公式字库和数学排版表按原样保留。
+
+[uharfbuzz 0.57.0](https://github.com/harfbuzz/uharfbuzz) 使用 Apache-2.0，通过完整模式依赖安装，[许可](https://github.com/harfbuzz/uharfbuzz/blob/0.57.0/LICENSE) 随 Python 包提供。其所带 [HarfBuzz 15.0.0](https://github.com/harfbuzz/harfbuzz/blob/15.0.0/COPYING) 的许可与版权说明位于 ui/fonts/HarfBuzz-LICENSE.txt。仅对已核对摘要的内置字库裁剪，离线网页无需外部字体服务。

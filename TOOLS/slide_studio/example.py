@@ -7,7 +7,7 @@ from portable import PackageReader, ROOT
 
 
 GUIDE = ROOT / "templates" / "可页上手指南.htmlppt"
-GUIDE_SHA256 = "2f845e900c44978a2698c8344fb53d4694abc00d462a6b8d69944a5151aec1e2"
+GUIDE_SHA256 = "0ef5c9dc50f10ef15e73eb2b6dc6f320e5813c33fb6fa1abadc257214e4d5756"
 
 
 def guide_package():
@@ -15,6 +15,10 @@ def guide_package():
     raw = GUIDE.read_bytes()
     if hashlib.sha256(raw).hexdigest() != GUIDE_SHA256:
         raise ValueError("可页上手指南校验失败")
+    from htmlppt import MAGIC, read_htmlppt
+    if raw.startswith(MAGIC):
+        from io import BytesIO
+        return read_htmlppt(BytesIO(raw))
     reader = PackageReader()
     reader.feed(raw.decode("utf-8-sig"))
     reader.close()

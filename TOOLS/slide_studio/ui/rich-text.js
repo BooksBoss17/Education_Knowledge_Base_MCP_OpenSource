@@ -10,9 +10,17 @@ const StudioRichText = (() => {
           ({id:"p"+(i+1),runs:[{id:"r"+(i+1),kind:"text",text}]}));
     return {version:1,paragraphs};
   }
+  const defaultFont = "Times New Roman, Microsoft YaHei";
   const family = (font) => {
+    if (font === defaultFont) return '"Times New Roman","Microsoft YaHei","微软雅黑","Noto Sans SC",sans-serif';
     if (!font || ["system-ui","serif","sans-serif","monospace"].includes(font)) return font || "system-ui";
     const name = JSON.stringify(font);
+    if (font === "Noto Sans SC" || font === "Noto Serif SC")
+      return name + ',"STIX Two Math"' + (font === "Noto Sans SC" ? ",sans-serif" : ",serif");
+    if (["LXGW WenKai","Ma Shan Zheng","Carlito","Comic Neue"].includes(font))
+      return name + ',"Noto Sans SC","STIX Two Math",sans-serif';
+    if (font === "STIX Two Math")
+      return name + ',"Noto Sans SC",sans-serif';
     if (/^(宋体|simsun)$/i.test(font)) return '"宋体","SimSun","Songti SC","Noto Serif SC",serif';
     if (/^times new roman$/i.test(font)) return '"Times New Roman",Times,"宋体","SimSun","Noto Serif SC",serif';
     if (/^(Arial|Calibri|Cambria|Courier New)$/i.test(font))
@@ -31,7 +39,7 @@ const StudioRichText = (() => {
     Object.assign(span.style,{
       color:run.color||obj.color,
       fontSize:size*(shift?.65:1)+"px",
-      fontFamily:math?'"Cambria Math","STIX Two Math",serif':
+      fontFamily:math?'"STIX Two Math","Cambria Math",serif':
         (run.latin && run.latin!==ea ? embed(run.latin)+JSON.stringify(run.latin)+","+script(run.latin) : "")+
         embed(ea)+(/^monotype corsiva$/i.test(ea)?JSON.stringify(ea)+","+script(ea)+"cursive":family(ea)),
       fontWeight:(run.bold??obj.bold)?"700":"400",fontStyle:!math&&run.italic?"italic":"normal",
@@ -52,6 +60,15 @@ const StudioRichText = (() => {
         " "+shadow[3]+alpha;
     }
   }
+  // Use the selected text faces for glyphs but leave stretchy operators and
+  // fraction/radical layout to a font with an OpenType MATH table.
+  function styleFormula(math, font) {
+    if (!math) return;
+    if (font === defaultFont || /^(宋体|simsun|times new roman)$/i.test(font)) {
+      for (const node of math.querySelectorAll(font === defaultFont ? "mtext,mi,mn" : "mtext"))
+        node.style.fontFamily = family(font);
+    }
+  }
   function nodeFor(run,obj,edit) {
     const span=document.createElement(run.kind==="break"?"br":"span");
     span.dataset.run=run.id;
@@ -60,8 +77,7 @@ const StudioRichText = (() => {
     style(span,run,obj);
     if(run.kind==="math"){
       const formula=StudioComponent.officeFormula(run.omml);
-      if(formula && /^(宋体|simsun|times new roman)$/i.test(run.font||obj.font))
-        for(const t of formula.querySelectorAll("mtext"))t.style.fontFamily=family(run.font||obj.font);
+      styleFormula(formula, run.font || obj.font);
       span.contentEditable="false";
       span.setAttribute("role","math");
       if(edit)span.title="点击编辑公式";
@@ -509,5 +525,5 @@ const StudioRichText = (() => {
     }
     return result;
   }
-  return {ns,id,create,family,style,populate,mount,fit,splitForMotion};
+  return {ns,id,create,defaultFont,family,styleFormula,style,populate,mount,fit,splitForMotion};
 })();

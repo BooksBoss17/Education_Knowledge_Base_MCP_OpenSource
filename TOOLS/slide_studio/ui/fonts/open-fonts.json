@@ -1,0 +1,106 @@
+{
+  "Carlito-Bold.ttf": {
+    "sha256": "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/Carlito-Bold.ttf",
+    "license": "OFL-1.1",
+    "notice": "Carlito-OFL.txt",
+    "license_sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/OFL.txt"
+  },
+  "Carlito-BoldItalic.ttf": {
+    "sha256": "b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/Carlito-BoldItalic.ttf",
+    "license": "OFL-1.1",
+    "notice": "Carlito-OFL.txt",
+    "license_sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/OFL.txt"
+  },
+  "Carlito-Italic.ttf": {
+    "sha256": "0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/Carlito-Italic.ttf",
+    "license": "OFL-1.1",
+    "notice": "Carlito-OFL.txt",
+    "license_sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/OFL.txt"
+  },
+  "Carlito-Regular.ttf": {
+    "sha256": "f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/Carlito-Regular.ttf",
+    "license": "OFL-1.1",
+    "notice": "Carlito-OFL.txt",
+    "license_sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/carlito/OFL.txt"
+  },
+  "ComicNeue-Bold.ttf": {
+    "sha256": "3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-Bold.ttf",
+    "license": "OFL-1.1",
+    "notice": "ComicNeue-OFL.txt",
+    "license_sha256": "7c38a22e5878e60fe423360553e63dd7be23d29f1f60336034935dbfc96e8320",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/OFL.txt"
+  },
+  "ComicNeue-BoldItalic.ttf": {
+    "sha256": "5c312c2a2fa64eee82f3b87fcfab8f3b12a5e59b043124401d322eb323cfbf16",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-BoldItalic.ttf",
+    "license": "OFL-1.1",
+    "notice": "ComicNeue-OFL.txt",
+    "license_sha256": "7c38a22e5878e60fe423360553e63dd7be23d29f1f60336034935dbfc96e8320",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/OFL.txt"
+  },
+  "ComicNeue-Italic.ttf": {
+    "sha256": "e06bfd1552f5c9464c5665733ffd69239b0593885dbb9e059688a5900f78cf98",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-Italic.ttf",
+    "license": "OFL-1.1",
+    "notice": "ComicNeue-OFL.txt",
+    "license_sha256": "7c38a22e5878e60fe423360553e63dd7be23d29f1f60336034935dbfc96e8320",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/OFL.txt"
+  },
+  "ComicNeue-Regular.ttf": {
+    "sha256": "a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-Regular.ttf",
+    "license": "OFL-1.1",
+    "notice": "ComicNeue-OFL.txt",
+    "license_sha256": "7c38a22e5878e60fe423360553e63dd7be23d29f1f60336034935dbfc96e8320",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/OFL.txt"
+  },
+  "LXGWWenKai-Regular.ttf": {
+    "sha256": "9fe0868ce1910bfab748506c4d01015f257a1bcbc4ef08658b1744a6548ddc90",
+    "source": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/11f6783d0441fac793ffc45c4b94bc037f755048/fonts/TTF/LXGWWenKai-Regular.ttf",
+    "license": "OFL-1.1",
+    "notice": "LXGWWenKai-OFL.txt",
+    "license_sha256": "1a25e35da1031c6c3436fde545bb9cb5aca954e9873afe510c834b8b79bd21a0",
+    "license_source": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/11f6783d0441fac793ffc45c4b94bc037f755048/OFL.txt"
+  },
+  "MaShanZheng-Regular.ttf": {
+    "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mashanzheng/MaShanZheng-Regular.ttf",
+    "license": "OFL-1.1",
+    "notice": "MaShanZheng-OFL.txt",
+    "license_sha256": "d7bdb1cee215b689e23c2f95672a6084c790542170648267a55114103d756a08",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/mashanzheng/OFL.txt"
+  },
+  "NotoSansSC.ttf": {
+    "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+    "source": "https://github.com/google/fonts/tree/main/ofl/notosanssc",
+    "license": "OFL-1.1",
+    "notice": "NotoSansSC-OFL.txt",
+    "license_sha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt"
+  },
+  "NotoSerifSC.ttf": {
+    "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+    "source": "https://github.com/google/fonts/tree/main/ofl/notoserifsc",
+    "license": "OFL-1.1",
+    "notice": "NotoSerifSC-OFL.txt",
+    "license_sha256": "65ef14f4065aec6a093eb5e20f58b38dd6773a1a24036766d19465f1a8c374a5",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsc/OFL.txt"
+  },
+  "STIXTwoMath-Regular.ttf": {
+    "sha256": "562551b15b836e6e01d1b7350909baf3c8c8d83260c1190fbf4544333e6936de",
+    "source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/stixtwomath/STIXTwoMath-Regular.ttf",
+    "license": "OFL-1.1",
+    "notice": "STIXTwoMath-OFL.txt",
+    "license_sha256": "0c8825913b60d858aacdb33c4ca6660a7d64b0d6464702efbb19313f5765861a",
+    "license_source": "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/stixtwomath/OFL.txt"
+  }
+}

@@ -6,6 +6,8 @@ Only concise targets, never the prompt, credentials or proposed content, go here
 """
 from contextlib import contextmanager
 import hashlib
+import threading
+from collections import deque
 import json
 import time
 
@@ -35,6 +37,16 @@ CREATE TABLE IF NOT EXISTS agent_receipts(
 CREATE TABLE IF NOT EXISTS agent_events(
  seq INTEGER PRIMARY KEY AUTOINCREMENT,deck TEXT,id TEXT,phase TEXT,target TEXT,steps INTEGER,revision INTEGER);
 CREATE INDEX IF NOT EXISTS agent_event_stream ON agent_events(deck,seq);
+CREATE TABLE IF NOT EXISTS agent_interrupt_window(
+ deck TEXT, id TEXT, room TEXT, client TEXT, shown REAL NOT NULL,
+ PRIMARY KEY(deck,id,room));
+CREATE TRIGGER IF NOT EXISTS end_interrupt_window AFTER UPDATE OF phase ON agent_runs
+ WHEN NEW.phase != 'processing' BEGIN
+ DELETE FROM agent_interrupt_window WHERE deck=OLD.deck AND id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS drop_interrupt_window AFTER DELETE ON agent_runs BEGIN
+ DELETE FROM agent_interrupt_window WHERE deck=OLD.deck AND id=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS remove_agent_runs AFTER DELETE ON decks BEGIN
  DELETE FROM agent_runs WHERE deck=OLD.id;
  DELETE FROM agent_receipts WHERE deck=OLD.id;
@@ -296,21 +308,47 @@ def preparing(store, deck, task, *, api=False):
         transition(db, deck, task, "processing")
 
 
-def _visible(store, db, deck, row):
-    options = store.workspace_options(connection=db)
-    if not (options["allowAgentInterrupt"] or options["showAgentEdits"]):
-        return False
-    return db.execute("""SELECT 1 FROM editor_room_leases e WHERE e.deck=? AND e.seen>?
-                 AND (?='' OR e.room=(SELECT room FROM session_links WHERE id=?)) LIMIT 1""",
-                      (deck, time.time()-45, row["link"], row["link"])).fetchone()
+def interrupt_visible(store, deck, room, task):
+    """Credit only a live editor's rendered stop button, never time spent queued."""
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = _owner(db, deck, room, task)
+        if (row["phase"] != "processing" or row["kind"] not in ("session", "api", "feedback")
+                or not store.workspace_options(connection=db)["allowAgentInterrupt"]):
+            return {"recorded": False}
+        lease = db.execute("""SELECT client FROM editor_room_leases
+                              WHERE deck=? AND room=? AND seen>?""",
+                           (deck, room, time.time()-45)).fetchone()
+        if not lease:
+            return {"recorded": False}
+        db.execute("""INSERT INTO agent_interrupt_window(deck,id,room,client,shown)
+                    VALUES(?,?,?,?,?)
+                    ON CONFLICT(deck,id,room) DO UPDATE SET client=excluded.client,shown=excluded.shown
+                    WHERE client<>excluded.client""",
+                   (deck, task, room, lease[0], time.monotonic()))
+        return {"recorded": True}
 
 
-def _review(store, deck, task, visible):
-    # Legacy callers deliver an entire atomic edit in one call. Give a live
-    # editor a brief cancellation window outside the write lock. No page is
-    # changed or partially applied during this time. Batch/CLI use has no delay.
-    if visible:
-        deadline = time.monotonic() + REVIEW_SECONDS
+def _review_delay(store, db, deck, row):
+    if not store.workspace_options(connection=db)["allowAgentInterrupt"]:
+        return 0
+    live = db.execute("""SELECT count(*),min(w.shown) FROM editor_room_leases e
+                 LEFT JOIN agent_interrupt_window w ON w.deck=e.deck AND w.room=e.room
+                     AND w.client=e.client AND w.id=?
+                 WHERE e.deck=? AND e.seen>?
+                 AND (?='' OR e.room=(SELECT room FROM session_links WHERE id=?))""",
+                      (row["id"], deck, time.time()-45, row["link"], row["link"])).fetchone()
+    if not live[0]:
+        return 0
+    elapsed = max(0, time.monotonic() - live[1]) if live[1] is not None else 0
+    return max(0, REVIEW_SECONDS - elapsed)
+
+
+def _review(store, deck, task, delay):
+    # A one-shot write still gets its full cancellation window outside the lock.
+    # A visible running task may already have offered that window during generation.
+    if delay > 0:
+        deadline = time.monotonic() + delay
         while time.monotonic() < deadline:
             time.sleep(min(.12, max(0, deadline-time.monotonic())))
             with store.db() as db:
@@ -345,9 +383,9 @@ def preview(store, deck, task, edits):
         row = _row(db, deck, task)
         if row["phase"] == "done":
             return  # session_reply retry still needs its original receipt check
+        delay = _review_delay(store, db, deck, row)
         transition(db, deck, task, "editing", target=describe(edits))
-        visible = _visible(store, db, deck, row)
-    _review(store, deck, task, visible)
+    _review(store, deck, task, delay)
 
 
 def finish_feedback(db, deck, cmd, revision):
@@ -436,6 +474,7 @@ def task_command(store, deck, cmd):
             edits = cmd.get("edits")
             if context:
                 check_reply_scope(context, edits)
+                session_link.check_title_target(message["message"], edits)
             check(type(cmd.get("base")) is int, "请提供本步骤所依据的版本")
             op = dict(op="edit", actor=row["actor"], base=cmd["base"], request="step-"+uid(), edits=edits)
             result = store.transact(deck, op, connection=db, authored=True)
@@ -470,14 +509,15 @@ def edit(store, deck, cmd):
             row = _row(db, deck, task)
             check(row["kind"] in ("api", "feedback"), "绑定留言请使用 studio_session_reply")
             _active(row)
+            delay = _review_delay(store, db, deck, row)
             transition(db, deck, task, "editing", target=target)
         else:
             row = _insert(db, deck, task, "legacy", "Agent", "editing", target, signature=_hash(cmd))
             check(row["signature"] == _hash(cmd), "请求 ID 已用于其他操作")
             _active(row)
-        visible = _visible(store, db, deck, row)
+            delay = _review_delay(store, db, deck, row)
     try:
-        _review(store, deck, task, visible)
+        _review(store, deck, task, delay)
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM requests WHERE deck=? AND id=?", (deck, req)).fetchone():
@@ -494,3 +534,163 @@ def edit(store, deck, cmd):
             if row and row["phase"] in ACTIVE:
                 transition(db, deck, task, "waiting" if "feedbackId" in cmd else "failed")
         raise
+
+class ApiView:
+    """Window-local, best-effort display. Never put these objects into feedback or ACP history."""
+    def __init__(self, notify=None):
+        self.lock = threading.Lock()
+        self.traces = {}
+        self.notify = notify
+
+    def start(self, task):
+        trace = _Trace(self.notify)
+        with self.lock:
+            self.traces[task] = trace
+            if len(self.traces) > 6:
+                del self.traces[next(iter(self.traces))]
+        return trace
+
+    def render(self, status, args):
+        if not status["options"]["showAgentEdits"]:
+            return {}
+        cursors = args.get("viewSince")
+        page = args.get("draftPage")
+        result = {}
+        for job in status["jobs"]:
+            task = job["id"]
+            with self.lock:
+                trace = self.traces.get(task)
+            if not trace or job["kind"] != "api":
+                continue
+            live = job["phase"] in ("processing","editing")
+            if page is not None:
+                if live and args.get("task") == task:
+                    return trace.slide(args.get("batch"),page)
+                continue
+            since = cursors.get(task) if isinstance(cursors,dict) else None
+            result[task] = trace.read(since,live)
+        return result
+
+
+class _Trace:
+    # The producer only appends short records or swaps a validated immutable document.
+    # Rendering, projecting one slide and serializing happen on a separate HTTP thread.
+    def __init__(self, notify=None):
+        self.lock = threading.Lock()
+        self.notify = notify
+        self.events = deque()
+        self.seq = self.chars = 0
+        self.draft = None
+        self.id = uid()
+        self.closed = False
+        self.generating = ""
+
+    def _append(self, kind, text):
+        if self.closed or not text:
+            return
+        self.generating = ""
+        self.seq += 1
+        self.events.append((self.seq,kind,text))
+        self.chars += len(text)
+        while len(self.events)>4096 or self.chars>196608:
+            self.chars -= len(self.events.popleft()[2])
+        if self.notify:
+            self.notify()
+
+    def count(self, size, tools):
+        with self.lock:
+            if not self.closed:
+                self.generating = ("正在生成工具参数" if tools else "正在生成答复")+f" · {size:,} 字符"
+                if self.notify:
+                    self.notify()
+
+    def thought(self, text):
+        with self.lock:
+            if isinstance(text,str):
+                self._append("thought",text[-196608:])
+
+    def event(self, label, kind="step"):
+        with self.lock:
+            self._append(kind,label[:180])
+
+    def staged(self, doc, edits, batch, direct=False):
+        try:
+            paths = [e["path"] for e in edits]
+            pid = next((p[1] for p in reversed(paths) if len(p)>1 and p[0]=="slides"),None)
+            with self.lock:
+                if not self.closed:
+                    self.draft = (batch,doc,pid,edits if direct else None)
+                    action = describe(edits)["label"]
+                    location = f"第 {doc['order'].index(pid)+1} 页 · " if pid in doc["order"] else ""
+                    state = "准备核对" if direct else f"已暂存第 {batch} 批"
+                    self._append("draft",f"{state} · {location}{action}（{len(edits)} 项）")
+        except Exception:
+            pass
+
+    def close(self):
+        with self.lock:
+            self.draft = None
+            self.closed = True
+            if self.notify:
+                self.notify()
+
+    def read(self, cursor, live):
+        with self.lock:
+            seq = self.seq
+            current = cursor == [self.id,seq]
+            rows = [] if current else list(self.events)
+            trimmed = bool(self.events and self.events[0][0]>1)
+            running = live and not self.closed
+            batch = self.draft[0] if running and self.draft else None
+            generating = self.generating if running else ""
+        offset = cursor[1] if (isinstance(cursor,list) and len(cursor)==2 and cursor[0]==self.id
+                               and type(cursor[1]) is int and 0<=cursor[1]<=seq) else 0
+        first = rows[0][0] if rows else 1
+        if offset<first-1:
+            offset=0
+        events = []
+        for index,kind,text in rows:
+            if index<=offset:
+                continue
+            if events and kind=="thought" and events[-1][0]==kind:
+                events[-1][1].append(text)
+            else:
+                events.append((kind,[text]))
+        return dict(cursor=[self.id,seq],reset=not offset,partial=trimmed,running=running,
+                    batch=batch,generating=generating,events=[[kind,"".join(lines)] for kind,lines in events])
+
+    def slide(self, batch, index):
+        with self.lock:
+            snapshot=self.draft
+        if not snapshot or snapshot[0]!=batch or type(index) is not int:
+            return {}
+        _,doc,pid,edits=snapshot
+        if edits is not None:
+            from copy import deepcopy
+            from deck import apply_edits
+            from agent_worker import _restore_layout
+            copied=deepcopy(edits)
+            _restore_layout(doc,copied)
+            doc=apply_edits(doc,doc,copied,authored=True)
+        order=doc["order"]
+        if index==-1:
+            index=order.index(pid) if pid in order else 0
+        if not 0<=index<len(order):
+            return {}
+        page=doc["slides"][order[index]]
+        slide={k:page[k] for k in ("title","background","backdrop","pptTile","pptBackground","order") if k in page}
+        if len(page["order"])>500:
+            return {"skip":True}
+        slide["elements"]={}
+        for key in page["order"]:
+            item=page["elements"][key]
+            if item["type"] in ("component","audio","video"):
+                item={k:item[k] for k in ("x","y","w","h","type","rotation","opacity","name","poster") if k in item}
+            slide["elements"][key]=item
+        if len(json.dumps(slide,ensure_ascii=False))>1500000:
+            return {"skip":True}
+        with self.lock:
+            if snapshot is not self.draft:
+                return {}
+        return dict(index=index,count=len(order),width=doc["width"],height=doc["height"],
+                    web=bool(page.get("webPage")),slide=slide)
