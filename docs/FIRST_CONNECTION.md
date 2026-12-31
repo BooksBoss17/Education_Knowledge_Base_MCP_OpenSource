@@ -47,6 +47,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Connect.ps1 -Client DS
 
 连接后可问：“要看看已有的资料，还是用你选的主题做一份三页演示？”前者先调用 `knowledge_workspace(action="summary")` 给出业务文件总数、一级目录及各自的文件数；用户需要文件名时再用 `inventory`。后者先问主题，然后用 `studio_create`、`studio_edit` 和 `studio_export`，把 HTML 导出到已确认的知识库目录，并给出可打开的文件路径。基础模式支持浏览器离线放映，也可导出 HTMLPPT。
 
+## 可选的第二步　识别扫描试卷
+
+先告诉老师已连接的资料目录。查看文件和做演示可以到此结束。需要扫描识别时，请阅读[BeMarkdown 推荐配置](MODELS.md)，检查当前环境，再让老师选择本机或兼容服务。安装基础连接包不会自动下载权重。
+
+在程序目录用 Python 3.11 执行 `python scripts/setup_models.py bemarkdown --list` 可以查看推荐清单，不会下载模型。选本机后再准备三个模型和完整推理环境。配置完成后，在当前聊天中用一页无个人信息的扫描样例核对正文、公式和表格。只验证了工作区连接时，不要报告识别已就绪。
+
 ## 之后的使用与恢复
 
 - 在第二个宿主重新发同一句安装请求。两端共享同一份业务资料，各自在宿主内完成最后验证。

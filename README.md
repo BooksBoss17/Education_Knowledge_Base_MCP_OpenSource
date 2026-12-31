@@ -15,7 +15,26 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 
 **给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
 
-核心版本 **0.4.6+localapi.8.review.4**；MCP 适配器 **0.21.0**，源码包 **0.21.0**。
+本版 MCP 适配器与源码包为 **0.21.1**，BeMarkdown 核心为 **0.4.6+localapi.8.review.4**。
+
+## 想把扫描试卷转成可编辑文字？
+
+把下面这段话和链接一起发给能操作这台 Windows 电脑的 WorkBuddy 或 DeepSeek Harness。
+
+~~~text
+请在这台电脑上安装或复用教育知识库 MCP，保留已有资料，实际连接后告诉我资料放在哪里。我还想识别扫描试卷，请先检查电脑是否适合 BeMarkdown 推荐的三款本地模型，告诉我下载量和可选方案。等我选好再下载或接入服务，最后用不含个人信息的一页样例验证文字、公式和表格识别。
+https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
+~~~
+
+| BeMarkdown 推荐模型 | 负责的内容 | 模型文件约占 |
+|---|---|---:|
+| PP-DocLayoutV3 | 找出版面区域，判断阅读顺序 | 127 MiB |
+| Xiaomi-OCR-0 | 识别公式和公式框内的文字 | 1.65 GiB |
+| OvisOCR3 | 识别正文和表格，两项共用一份模型 | 1.61 GiB |
+
+**只查资料或做演示，可以跳过这三款模型。** 扫描识别需要完整环境。三款模型文件合计约 **3.39 GiB**，运行环境和临时文件要另留空间。内置本地方案在 Windows + NVIDIA 上验证过。电脑不适合本地运行时，可以接学校已有的兼容服务。使用外部服务前，先确认页面或裁图发往哪里以及是否收费。
+
+[推荐配置与验收步骤](docs/MODELS.md) · [查看四项配置模板](config/local-model-server.example.json) · [只下载这三款模型](MODELS/README.md)
 
 [教学检索](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)支持按原卷题号和主考标签筛选。找类似情景时可用 `prefer_main_tag` 优先排序，先以 `detail="preview"` 浏览候选，再回读整道题或整份材料。已有索引可继续使用。
 
@@ -159,7 +178,7 @@ Windows 视频工具支持本机扫码登录，见 [视频工具说明](TOOLS/bi
 
 ## 原件目录、题库和本机阅读
 
-0.21.0 在完整模式下保留原有 35 个工具，新增 7 个工具，共 42 个。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
+0.21.1 延续 0.21.0 的 42 个完整模式工具。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
 
 新增工具为 `knowledge_catalog`、`knowledge_questions`、`knowledge_taxonomy`、`behtml_convert`、`behtml_status`、`behtml_open` 和 `behtml_export`。Word 排版需要另装 LibreOffice。完整的导入、检索和预览是不同步骤，保留导入回执可避免重复工作。
 

@@ -20,13 +20,26 @@ def backend(payload):
     return {**payload,'items':items,'released':True,'identity':{'model_id':'synthetic-fixture','model_fingerprint':'b'*64}}
 
 
+class SmokeDirectory(tempfile.TemporaryDirectory):
+    """Wait briefly for a Windows sharing violation when closing the isolated test."""
+    def cleanup(self):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                return super().cleanup()
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+
+
 def main():
     assert os.name=='nt','Managed MCP is Windows-only'
     server=create_server(('127.0.0.1',0),backend,token='managed-fixture-token')
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     config=ROOT/'.local/model-api.json';previous=config.read_bytes() if config.exists() else None
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with SmokeDirectory() as tmp:
             tmp=Path(tmp);env=os.environ.copy();env['EKB_RUN_MANAGER_HOME']=str(tmp/'manager');env['SMOKE_TOKEN']='managed-fixture-token'
             config.write_text(json.dumps({'schema':SCHEMA,'roles':{role:{'url':f'http://127.0.0.1:{server.server_port}/v1/{role}','token_env':'SMOKE_TOKEN'} for role in ['layout','formula','table','text']}}),'utf8')
             image=tmp/'image.png';Image.new('RGB',(160,80),'white').save(image)
@@ -68,7 +81,8 @@ def main():
 
                 try:
                     initialization = rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'public-smoke','version':'1'})
-                    assert initialization['serverInfo']['version'] == '0.21.0'
+                    version = initialization["serverInfo"]["version"]
+                    assert f"mcp-v{version}" == json.loads((ROOT / "RELEASE_MANIFEST.json").read_bytes())["release_id"]
                     tools = {t['name']: t for t in rpc('tools/list')['tools']}
                     studio = json.loads((ROOT/"TOOLS/slide_studio/plugin/tools.json").read_bytes())
                     studio_names = {x["name"] for x in studio}

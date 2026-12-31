@@ -9,6 +9,7 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "MODELS/upstream-models.json"
+BEMARKDOWN_MODELS = ("PP-DocLayoutV3", "Xiaomi-OCR-0", "ovisocr3")
 
 
 def verify(path, expected):
@@ -65,18 +66,37 @@ def install(model, destination):
 def main():
     models = {v["id"]:v for v in json.loads(CATALOG.read_bytes())["models"]}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model", nargs="*", choices=(*models, "all"))
+
+    def model_name(value):
+        # Python 3.11 validates an empty nargs="*" list against choices, even for --list.
+        if value not in models and value not in ("bemarkdown", "all"):
+            raise argparse.ArgumentTypeError(f"Unknown model: {value}. Use --list.")
+        return value
+
+    parser.add_argument("model", nargs="*", type=model_name, metavar="MODEL",
+                        help="Model ID, bemarkdown (layout, formula, table and text), or all")
     parser.add_argument("--destination", type=Path, default=ROOT / "MODELS")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
-    if args.list:
-        for key, model in models.items():
-            print(key, model["upstream"], model["revision"], sum(f["bytes"] for f in model["files"]))
-        return
-    if not args.model:
+    if not args.model and not args.list:
         parser.error("Choose a model or use --list")
-    for name in models if "all" in args.model else dict.fromkeys(args.model):
-        install(models[name], args.destination.resolve())
+    selected = {}
+    for key in args.model or ["all"]:
+        if key == "all":
+            names = models
+        elif key == "bemarkdown":
+            names = BEMARKDOWN_MODELS
+        else:
+            names = (key,)
+        for name in names:
+            if name not in models:
+                parser.error(f"Missing model in catalog: {name}")
+            selected[name] = models[name]
+    for key, model in selected.items():
+        if args.list:
+            print(key, model["upstream"], model["revision"], sum(f["bytes"] for f in model["files"]))
+        else:
+            install(model, args.destination.resolve())
 
 
 if __name__ == "__main__":

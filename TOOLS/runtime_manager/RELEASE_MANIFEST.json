@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.21.0",
+  "release_id": "mcp-v0.21.1",
   "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
   "files": {
     "bootstrap.py": "f45327a0b6c498c5c7ca3f14b09ce884a3c9f60f488450c73bcf753d606e4e9d",
