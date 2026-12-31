@@ -142,7 +142,7 @@ def test_clean_windows_install_both_hosts_and_first_file(tmp_path):
     env={**os.environ,"USERPROFILE":str(home),"LOCALAPPDATA":str(local),"DSH_HOME":str(home/".dsh"),
          "CLASSPAGE_STUDIO_HOME":str(home/"TestStudio"),"PATH":str(shell.parent)+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")}
     def connect(client,*args,ok=True,where=None):
-        cmd=[str(shell),"-NoProfile","-ExecutionPolicy","Bypass","-File",str((where or extracted)/"Connect.ps1"),"-Client",client,*map(str,args)]
+        cmd=[str(shell),"-NoProfile","-ExecutionPolicy","Bypass","-File",str((where or extracted)/"Connect.ps1"),"-Client",client,"-SkipModels",*map(str,args)]
         p=subprocess.run(cmd,capture_output=True,env=env,timeout=110)
         assert (p.returncode==0)==ok,(p.stdout+p.stderr).decode("utf8","replace")[-1000:]
         if ok:return json.loads(p.stdout.decode("utf-8-sig").strip().splitlines()[-1])
@@ -154,6 +154,7 @@ def test_clean_windows_install_both_hosts_and_first_file(tmp_path):
     assert not wconfig.exists() and not workspace.exists()
     wheel.write_bytes(original_wheel)
     first=connect("WorkBuddy","-Workspace",workspace)
+    assert first["bemarkdown"]["status"]=="skipped"
     assert first["status"]=="awaiting_host" and first["mode"]=="basic" and first["tool_count"]==7
     assert not (Path(first["program"])/".local/model-api.json").exists()
     assert (workspace/".education-mcp/workspace.json").exists()
@@ -196,3 +197,130 @@ def test_clean_windows_install_both_hosts_and_first_file(tmp_path):
     modified=patch.read_text("utf8").replace('"enabled": true','"enabled": false');patch.write_text(modified,"utf8")
     connect("DSH","-Action","Disconnect",ok=False,where=copy);assert patch.read_text("utf8")==modified
     connect("DSH",ok=False,where=copy);assert patch.read_text("utf8")==modified
+
+
+@pytest.fixture
+def tiny_catalog(tmp_path, monkeypatch):
+    import setup_models as models
+    import hashlib
+
+    rows = []
+    for key in (*models.BEMARKDOWN_MODELS, "other"):
+        data = key.encode()
+        rows.append({"id":key, "upstream":"test/"+key, "revision":"a"*40,
+                     "files":[{"path":"config.json", "bytes":len(data),
+                               "sha256":hashlib.sha256(data).hexdigest()}]})
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"models":rows}), encoding="utf8")
+    monkeypatch.setattr(models, "CATALOG", catalog)
+    return models
+
+
+def _response(content, status=200, interval=None):
+    import io
+    response = io.BytesIO(content)
+    response.status = status
+    response.headers = {"Content-Range": interval}
+    return response
+
+
+def test_default_model_download_and_repair(tmp_path, tiny_catalog, monkeypatch):
+    models = tiny_catalog
+    calls = []
+
+    def get(url, **kwargs):
+        key = url.split("/")[4]
+        calls.append(key)
+        return _response(key.encode())
+
+    monkeypatch.setattr(models, "urlopen", get)
+    state = models.prepare_recommended(tmp_path)
+    assert calls == list(models.BEMARKDOWN_MODELS)
+    assert state["status"] == "verified" and state["downloaded_files"] == 3
+    roles = json.loads(Path(state["config"]).read_bytes())["roles"]
+    assert roles["text"]["model_root"] == roles["table"]["model_root"]
+    assert all((Path(s["model_root"]) / "config.json").is_file() for s in roles.values())
+    assert models.prepare_recommended(tmp_path)["downloaded_files"] == 0
+    bad = Path(roles["formula"]["model_root"]) / "config.json"
+    bad.write_bytes(b"x" * bad.stat().st_size)
+    assert models.prepare_recommended(tmp_path)["downloaded_files"] == 1
+    assert calls == [*models.BEMARKDOWN_MODELS, "Xiaomi-OCR-0"]
+    assert bad.read_bytes() == b"Xiaomi-OCR-0"
+    config = Path(state["config"])
+    config.write_text("{}", encoding="utf8")
+    assert models.prepare_recommended(tmp_path)["reason"] == "existing_config"
+    assert config.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("accept_range", [True, False])
+def test_resume_or_restart_after_network_failure(tmp_path, tiny_catalog, monkeypatch, accept_range):
+    models = tiny_catalog
+    calls = []
+    def get(request, **kwargs):
+        url = getattr(request, "full_url", request)
+        data = url.split("/")[4].encode()
+        calls.append(data)
+        if len(calls) == 2:
+            return _response(data[:3])
+        if len(calls) == 3:
+            assert request.get_header("Range") == "bytes=3-"
+            if accept_range:
+                return _response(data[3:], 206, f"bytes 3-{len(data)-1}/{len(data)}")
+        return _response(data)
+    monkeypatch.setattr(models, "urlopen", get)
+    first = models.prepare_recommended(tmp_path)
+    assert first["status"] == "pending" and first["verified_files"] == 1
+    assert not (Path(first["directory"]) / "Xiaomi-OCR-0/config.json").exists()
+    fixed = models.prepare_recommended(tmp_path)
+    assert fixed["status"] == "verified" and fixed["downloaded_files"] == 2
+    assert not list(Path(fixed["directory"]).rglob("*.part"))
+    assert calls == [b"PP-DocLayoutV3", b"Xiaomi-OCR-0", b"Xiaomi-OCR-0", b"ovisocr3"]
+
+
+def test_low_disk_bad_hash_and_conflict(tmp_path, tiny_catalog, monkeypatch):
+    from types import SimpleNamespace
+    models = tiny_catalog
+    monkeypatch.setattr(models, "urlopen", lambda *a,**k: _response(b"x"*len(models.BEMARKDOWN_MODELS[0])))
+    with monkeypatch.context() as patch:
+        patch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+        assert models.prepare_recommended(tmp_path)["reason"] == "disk_space"
+        assert not (tmp_path / "models").exists()
+    result = models.prepare_recommended(tmp_path)
+    assert result["status"] == "pending" and result["reason"] == "validation"
+    assert not list(Path(result["directory"]).rglob("*.part"))
+    assert not list(Path(result["directory"]).rglob("config.json"))
+    model_dir = Path(result["directory"]) / models.BEMARKDOWN_MODELS[0]
+    custom = tmp_path / "teacher-file"
+    custom.write_bytes(b"original")
+    os.link(custom, model_dir / "config.json")
+    assert models.prepare_recommended(tmp_path)["reason"] == "validation"
+    assert custom.read_bytes() == b"original"
+
+
+def test_connect_default_skips_and_model_error(tmp_path, tiny_catalog, monkeypatch, capsys):
+    import connect_client as installer
+    def stub(*args):
+        return {"status": "awaiting_host" if args[1] == "Connect" else args[1],
+                "mode": mode, "message": "connected"}
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    (tmp_path / "EducationKnowledgeBase").mkdir()
+    monkeypatch.setattr(installer, "run", stub)
+    def fail(*args, **kwargs):
+        raise OSError("sensitive server details")
+    monkeypatch.setattr(tiny_catalog, "urlopen", fail)
+    def connect(*args):
+        monkeypatch.setattr(sys, "argv", ["connect_client.py", "--client", "WorkBuddy", *args])
+        assert installer.main() == 0
+        out = capsys.readouterr().out
+        assert "sensitive" not in out
+        return json.loads(out)
+    mode = "basic"
+    assert "bemarkdown" not in connect("--action", "Status")
+    assert "bemarkdown" not in connect("--action", "Disconnect")
+    assert connect("--skip-models")["bemarkdown"]["status"] == "skipped"
+    mode = "existing_full"
+    assert connect()["bemarkdown"]["status"] == "existing_full"
+    mode = "basic"
+    result = connect()
+    assert result["status"] == "awaiting_host"
+    assert result["bemarkdown"]["status"] == "pending"

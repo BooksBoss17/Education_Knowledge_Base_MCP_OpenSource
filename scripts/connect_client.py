@@ -13,6 +13,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(SOURCE/"scripts"))
 from host_entries import NAME, current, edit
 from verify_release import verify
+from setup_models import prepare_recommended
 import yaml
 
 
@@ -290,6 +291,7 @@ def main():
     parser.add_argument("--workspace",type=Path)
     parser.add_argument("--existing-root",type=Path)
     parser.add_argument("--human",action="store_true")
+    parser.add_argument("--skip-models",action="store_true")
     args=parser.parse_args()
     try:
         status=run(args.client,args.action,Path(os.environ["LOCALAPPDATA"])/"EducationKnowledgeBase",
@@ -298,6 +300,16 @@ def main():
         message="配置格式无效，已保留原设置。" if isinstance(exc,(yaml.YAMLError,UnicodeError)) else str(exc)
         print(message if args.human else json.dumps({"status":"needs_attention","message":message},ensure_ascii=False),file=sys.stderr)
         return 1
+    if args.action == "Connect" and status.get("status") == "awaiting_host":
+        if args.skip_models:
+            weights = {"status":"skipped", "message":"按要求跳过模型下载。"}
+        elif status.get("mode") != "basic":
+            weights = {"status":"existing_full", "message":"沿用已有完整环境和模型配置。"}
+        else:
+            weights = prepare_recommended(Path(os.environ["LOCALAPPDATA"]) / "EducationKnowledgeBase",
+                                          human=args.human)
+        status["bemarkdown"] = weights
+        status["message"] += " " + weights["message"]
     if args.human:
         print(status.get("message","请在客户端中查看登记状态。"))
         if status.get("workspace"):print("资料位置："+status["workspace"])

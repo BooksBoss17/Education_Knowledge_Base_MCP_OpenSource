@@ -2,6 +2,8 @@
 
 用户把链接发到哪个聊天，就先连接哪个客户端。只发了链接时问“要把这个知识库连接到当前聊天软件吗？”明确说“帮我装”即可开始。能确定是 WorkBuddy 或 DeepSeek Harness 时直接选用；无法区分时只问一次。在用户当前 Windows 电脑操作，普通网页聊天或云端沙箱无法代替本机登记。
 
+默认首次连接同时下载 BeMarkdown 推荐的三款模型，合计约 3.39 GiB。先说明下载量，直接执行默认流程。
+
 ## 1　获取程序
 
 打开[官方稳定发行](https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource/releases/latest)。选 `EducationKnowledgeBase-Connect-Windows-x64.zip`。Agent 可按下面的 PowerShell 步骤读取官方 release、核对附件 SHA-256 并解压到独立临时目录。若当前正式发行尚无此附件，说明该版本未提供小白安装包，请说明情况；开发验收时直接使用提供的候选包及校验文件。
@@ -47,11 +49,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Connect.ps1 -Client DS
 
 连接后可问：“要看看已有的资料，还是用你选的主题做一份三页演示？”前者先调用 `knowledge_workspace(action="summary")` 给出业务文件总数、一级目录及各自的文件数；用户需要文件名时再用 `inventory`。后者先问主题，然后用 `studio_create`、`studio_edit` 和 `studio_export`，把 HTML 导出到已确认的知识库目录，并给出可打开的文件路径。基础模式支持浏览器离线放映，也可导出 HTMLPPT。
 
-## 可选的第二步　识别扫描试卷
+## 确认推荐模型的准备情况
 
-先告诉老师已连接的资料目录。查看文件和做演示可以到此结束。需要扫描识别时，请阅读[BeMarkdown 推荐配置](MODELS.md)，检查当前环境，再让老师选择本机或兼容服务。安装基础连接包不会自动下载权重。
+执行上面的连接命令时会默认下载推荐的三款模型，使用安装包自带的 Python。先完成宿主登记，再校验和下载文件。首次下载约 3.39 GiB，可能需要数分钟。无需单独安装 Python 3.11 才能下载。仅当用户明确选择不下载时加 `-SkipModels`。
 
-在程序目录用 Python 3.11 执行 `python scripts/setup_models.py bemarkdown --list` 可以查看推荐清单，不会下载模型。选本机后再准备三个模型和完整推理环境。配置完成后，在当前聊天中用一页无个人信息的扫描样例核对正文、公式和表格。只验证了工作区连接时，不要报告识别已就绪。
+| 返回的 `bemarkdown.status` | 含义与处理 |
+|---|---|
+| `verified` | 三款模型的 64 个文件全部通过校验。配置路径在 `bemarkdown.config`，本次实际下载个数见 `downloaded_files`。 |
+| `pending` | 已建立的连接保留。根据 `reason` 检查网络、空间或校验问题。恢复后再执行同一条连接命令。不要清空用户资料、删除原配置或重新解压整套程序。 |
+| `existing_full` | 沿用原完整安装及模型服务，未改动其配置，未重新下载。 |
+| `skipped` | 按用户要求跳过下载。 |
+
+连接器在当前用户的本地应用数据目录内建立独立模型目录，两个宿主共享同一版本的权重。重连会复核长度和 SHA-256。支持字节范围的上游可接续中断的文件，不支持时只重新取当前文件。查询状态和断开连接均不会下载模型。
+
+模型就绪后请按[推荐配置](MODELS.md)继续准备完整推理环境。尚未完成转换测试时，向老师分别报告工作区连接、模型下载和识别能力。
 
 ## 之后的使用与恢复
 

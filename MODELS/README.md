@@ -1,5 +1,9 @@
 # 下载 BeMarkdown 推荐模型
 
+Windows 连接包从 0.21.2 起在首次连接时自动下载和校验三款模型。重复连接和使用另一个宿主时会复用同一组文件。已通过校验时无需再执行以下命令。网络中断请重新执行原连接命令，详见[首次连接](../docs/FIRST_CONNECTION.md)。
+
+## 手动准备模型
+
 扫描试卷和教材时，建议先采用 PP-DocLayoutV3、Xiaomi-OCR-0 和 OvisOCR3。三款合计约 3.39 GiB。请在程序根目录使用 Python 3.11。第一条只列清单，第二条下载并校验。
 
 ```powershell

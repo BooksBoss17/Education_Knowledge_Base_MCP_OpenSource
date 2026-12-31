@@ -6,6 +6,7 @@ param(
     [string]$Workspace,
     [string]$ExistingRoot,
     [string]$PackageCache,
+    [switch]$SkipModels,
     [switch]$HumanReadable
 )
 $ErrorActionPreference = 'Stop'
@@ -117,6 +118,7 @@ db.close()
     $params = @('-I','-B','-X','utf8',(Join-Path $PSScriptRoot 'scripts\connect_client.py'),'--client',$Client,'--action',$Action)
     if ($Workspace) { $params += @('--workspace',$Workspace) }
     if ($ExistingRoot) { $params += @('--existing-root',$ExistingRoot) }
+    if ($SkipModels) { $params += '--skip-models' }
     if ($HumanReadable) { $params += '--human' }
     & $exe @params
     $exitCode = $LASTEXITCODE

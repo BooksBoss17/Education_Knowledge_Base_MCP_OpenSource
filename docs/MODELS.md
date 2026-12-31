@@ -5,7 +5,7 @@
 ## 选哪种方式
 
 - **本机识别**适合有兼容 NVIDIA 显卡的 Windows 电脑。请 Agent 先检查驱动、可用显存、内存、磁盘空间和现有的 Python 环境。可在本机处理页面，另行确认聊天助手接收哪些内容。
-- **学校或外部识别服务**适合没有合适显卡的电脑。老师端无需安装下表中的权重。先确认服务能处理四项任务，再核对图片发送范围和费用。请用环境变量配置密钥，勿把密钥发给聊天助手或写进共享资料。
+- **学校或外部识别服务**适合没有合适显卡的电脑。不需要本机模型时，可以在连接前明确要求跳过下载。先确认服务能处理四项任务，再核对图片发送范围和费用。请用环境变量配置密钥，勿把密钥发给聊天助手或写进共享资料。
 
 ## 本地推荐组合
 
@@ -21,14 +21,11 @@
 ## 给协助安装的 Agent
 
 1. 先核对现有 MCP 及资料目录。基础连接提供查看资料和制作演示的工具。扫描识别需要按[完整安装说明](../README.md)准备 Python 3.11、Git 及转换依赖。已有完整环境可复用。不要覆盖原安装或共享资料。
-2. 在 MCP 程序根目录执行下方第一条命令，只列出这三个模型。老师选择本机识别后再执行第二条。脚本从上游按固定修订下载到 `MODELS`，校验文件长度与 SHA-256。中断后可重发同一条命令，校验通过的文件会跳过。
+2. Windows 连接包从 0.21.2 起自动下载并核对推荐权重。查看本次连接结果里的 `bemarkdown.directory` 和 `bemarkdown.config`。文件保存在 `%LOCALAPPDATA%\\EducationKnowledgeBase\\models` 下按模型清单区分的目录。两种宿主可以复用同一套。选择本机识别时，优先使用这里已校验的模型。旧版或主动跳过自动下载的用户可按[手动下载说明](../MODELS/README.md)操作。
+3. 根据所选部署方式使用下列配置。已有可用服务时保留原配置。
+   - **自动下载**　将结果中 `bemarkdown.config` 指向的配置复制到完整安装的 `TOOLS/bemarkdown/config/local-model-server.json`。它已引用三个实际模型目录，四个角色均已配置。先创建缺少的父目录，不覆盖已有配置。
+   - **手动下载**　可使用[本机模板](../config/local-model-server.example.json)。复制到上面的配置位置后，其中的相对路径会找到程序根下的 `MODELS`。另选下载目录时，逐项核对四个角色的路径。
 
-```powershell
-python scripts/setup_models.py bemarkdown --list
-python scripts/setup_models.py bemarkdown
-```
-
-3. 查看[本机模板](../config/local-model-server.example.json)。创建缺少的 `TOOLS/bemarkdown/config` 目录，将模板复制为 `TOOLS/bemarkdown/config/local-model-server.json`。已有配置请保留并逐项核对。模板路径相对于**复制后的配置文件目录**，默认会找到程序根下的 `MODELS`。如另选了下载目录，把四个 `model_root` 调整到实际模型目录，表格与正文指向同一处。
 4. 下载脚本只获取模型。按下方内置后端说明准备兼容的推理依赖，核对当前转换程序实际选择的配置。使用外部服务时跳过本地下载和模板复制。
 5. 在客户端重新加载 MCP，实际调用 `knowledge_workspace(action="inspect")` 核对资料目录。使用能看图的助手，按[工具说明](../TOOLS/education_mcp/README.md)完成 `bemarkdown_vision` 的图片验证，再通过 `bemarkdown_convert` 转换一页同时含文字、公式和表格的无敏感样例。对照原图检查段落顺序、分数线与上下标、表头及行列。分开说明哪些步骤已通过。遇到未配置的服务或无法看图时，说明停在哪一步。
 

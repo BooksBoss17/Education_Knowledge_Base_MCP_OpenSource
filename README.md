@@ -4,27 +4,23 @@
 
 在 WorkBuddy 或 DeepSeek Harness 里查看本机资料，做一份能用浏览器打开的演示。需要整理扫描件时，可以再连接文档识别服务。
 
-## 第一次用？把这句话发给 WorkBuddy 或 DeepSeek Harness
+## 第一次使用
+
+在 Windows x64 上打开能操作本机的 WorkBuddy 或 DeepSeek Harness，把下面这一行发给它。
 
 ~~~text
-帮我把这个教育知识库连接到你这里。如果我已经装过，请继续用原来的知识库。连好后，请实际查看我的知识库，告诉我资料放在哪里。
-https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
+帮我装载这个 MCP，https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 ~~~
 
-在 Windows x64 上，首次可先查看资料和制作幻灯片。基础连接包自带私有运行环境，用户无需安装 Git、Python 或填写模型密钥。扫描件识别可在需要时启用。
+首次连接会保留已有资料，登记当前客户端，并自动从 Hugging Face 下载下表中的三款模型。**额外下载约 3.39 GiB**，请留足磁盘空间。无需另发模型指令、手动安装 Git 或 Python，也无需填写付费模型密钥。只需要基础连接时可以说“只连接，先不下载模型”。
 
-**给正在协助安装的 Agent**：按[首次连接操作说明](docs/FIRST_CONNECTION.md)取得正式包、连接当前宿主，并在本聊天完成验证。用户只发链接时，请先确认是否要安装。
+两个客户端共用模型，重复连接会检查本地文件。网络中断后再发同一句话，安装器会接着下载。已有完整安装沿用原配置。若弹出连接器信任提示，请自行核对并确认。
 
-本版 MCP 适配器与源码包为 **0.21.1**，BeMarkdown 核心为 **0.4.6+localapi.8.review.4**。
+[给 Agent 的连接步骤](docs/FIRST_CONNECTION.md) · [最新稳定包](https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource/releases/latest)
 
-## 想把扫描试卷转成可编辑文字？
+MCP 适配器与源码包为 **0.21.2**，BeMarkdown 核心为 **0.4.6+localapi.8.review.4**。
 
-把下面这段话和链接一起发给能操作这台 Windows 电脑的 WorkBuddy 或 DeepSeek Harness。
-
-~~~text
-请在这台电脑上安装或复用教育知识库 MCP，保留已有资料，实际连接后告诉我资料放在哪里。我还想识别扫描试卷，请先检查电脑是否适合 BeMarkdown 推荐的三款本地模型，告诉我下载量和可选方案。等我选好再下载或接入服务，最后用不含个人信息的一页样例验证文字、公式和表格识别。
-https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
-~~~
+## 安装时会下载什么
 
 | BeMarkdown 推荐模型 | 负责的内容 | 模型文件约占 |
 |---|---|---:|
@@ -32,13 +28,9 @@ https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource
 | Xiaomi-OCR-0 | 识别公式和公式框内的文字 | 1.65 GiB |
 | OvisOCR3 | 识别正文和表格，两项共用一份模型 | 1.61 GiB |
 
-**只查资料或做演示，可以跳过这三款模型。** 扫描识别需要完整环境。三款模型文件合计约 **3.39 GiB**，运行环境和临时文件要另留空间。内置本地方案在 Windows + NVIDIA 上验证过。电脑不适合本地运行时，可以接学校已有的兼容服务。使用外部服务前，先确认页面或裁图发往哪里以及是否收费。
+初次连接可查看资料和制作演示。三款模型校验成功后，还需完整模式及兼容的推理环境才能识别扫描件。安装器不会默认启用收费接口或上传试卷。识别服务可按设备选择本机或学校的兼容服务。
 
-[推荐配置与验收步骤](docs/MODELS.md) · [查看四项配置模板](config/local-model-server.example.json) · [只下载这三款模型](MODELS/README.md)
-
-[教学检索](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)支持按原卷题号和主考标签筛选。找类似情景时可用 `prefer_main_tag` 优先排序，先以 `detail="preview"` 浏览候选，再回读整道题或整份材料。已有索引可继续使用。
-
-完整模式新增分类检索、来源打开和索引维护。按教材、原卷或课件等范围查找资料，可在导入结束后刷新受影响类别。PPT 归档优先使用随附的可页原生转换器生成 HTMLPPT 与离线 HTML，无需安装 WPS 或可页桌面版，检查两份成品的文字位置及 OMML 后逐份入库。详见[教学资料检索与索引](TOOLS/education_mcp/KNOWLEDGE_SEARCH.md)和[PPT 入库说明](SKILLS/ppt-import/SKILL.md)。
+[推荐配置和识别验收](docs/MODELS.md) · [重复安装、离线和手动下载](MODELS/README.md)
 
 ## 知识库目录与文件统计
 
@@ -93,7 +85,7 @@ $env:BEMARKDOWN_GATEWAY_TOKEN = 'replace-with-a-long-random-local-token'
 python scripts/setup.py --api-config config/model-api.example.json --workspace C:/KnowledgeWorkspace
 ```
 
-安装器只安装转换依赖和本仓库的核心wheel，不下载Torch、模型或LibreOffice。将生成的 `.local/mcp-client.json` 合并到MCP客户端配置中；如需转换工作区外文件，在启动参数中添加 `--input-root` 和允许目录。不要提交 `.local` 或密钥。
+此处的 `scripts/setup.py` 只安装转换依赖和核心 wheel。默认的模型下载由首次连接程序完成。Torch 和 LibreOffice 需按使用场景另行准备。将生成的 `.local/mcp-client.json` 合并到MCP客户端配置中；如需转换工作区外文件，在启动参数中添加 `--input-root` 和允许目录。不要提交 `.local` 或密钥。
 
 受管 MCP 目前支持 Windows；API模式的客户端不要求本地GPU。推理服务自身负责资源预算，客户端只对自己的RAM和作业生命周期进行管理。内置本地模型模式另有GPU环境要求，见 [模型与部署](docs/MODELS.md)。Linux/macOS可尝试核心CLI，未宣称完整MCP管理器跨平台支持。
 
@@ -178,7 +170,7 @@ Windows 视频工具支持本机扫码登录，见 [视频工具说明](TOOLS/bi
 
 ## 原件目录、题库和本机阅读
 
-0.21.1 延续 0.21.0 的 42 个完整模式工具。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
+0.21.2 延续 0.21.0 的 42 个完整模式工具。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
 
 新增工具为 `knowledge_catalog`、`knowledge_questions`、`knowledge_taxonomy`、`behtml_convert`、`behtml_status`、`behtml_open` 和 `behtml_export`。Word 排版需要另装 LibreOffice。完整的导入、检索和预览是不同步骤，保留导入回执可避免重复工作。
 
