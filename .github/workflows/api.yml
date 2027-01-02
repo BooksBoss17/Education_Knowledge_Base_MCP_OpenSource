@@ -4,34 +4,94 @@ on:
     branches: [main, 'codex/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the tested four files for the version in RELEASE_MANIFEST.json
+        required: true
+        type: boolean
+        default: false
+      expected_commit:
+        description: Full approved commit SHA, required for publishing
+        type: string
+        required: false
+
 permissions:
   contents: read
+
 jobs:
   windows-api:
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      BEMARKDOWN_GATEWAY_TOKEN: ci-fixture-token-not-a-secret
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify and install API-only core
+      - name: Check Git inventory and rebuild the wheel from SOURCE
+        run: python -B scripts/verify_release.py --strict-git
+      - name: Build all release assets
+        run: python -B scripts/package_onboarding.py --strict-git --output "$env:RUNNER_TEMP/assets"
+      - name: Verify, install and test the exact connection ZIP
+        run: python -B scripts/check_release.py --assets "$env:RUNNER_TEMP/assets" --install-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: education-mcp-tested
+          path: ${{ runner.temp }}/assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 10
+
+  publish:
+    needs: windows-api
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    concurrency: education-mcp-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: education-mcp-tested
+          path: ${{ runner.temp }}/assets
+      - name: Verify the tested artifact before publication
+        run: python -B scripts/check_release.py --assets "$env:RUNNER_TEMP/assets"
+      - name: Publish only this approved commit and its tested assets
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED: ${{ inputs.expected_commit }}
         run: |
-          python scripts/verify_release.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/setup.py --api-config config/model-api.example.json --workspace "$env:RUNNER_TEMP/knowledge-workspace"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Gateway, managed conversion and MCP transport
-        shell: pwsh
-        run: |
-          $receipt = Get-Content .local/runtime-selection.json | ConvertFrom-Json
-          $python = Join-Path $PWD $receipt.python
-          & $python -m pip install "pytest>=8,<10" "PyYAML==6.0.3"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $python -m pytest tests -q
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $python tests/managed_smoke.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = $env:GITHUB_REPOSITORY
+          $commit = $env:GITHUB_SHA
+          if ($commit -cne $env:APPROVED -or (git rev-parse HEAD) -cne $commit) { throw 'Unapproved release commit' }
+          $tag = (Get-Content RELEASE_MANIFEST.json -Raw | ConvertFrom-Json).release_id
+          if ($tag -cnotmatch '^mcp-v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid tag' }
+          if ((gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha') -cne $commit) { throw 'Main advanced' }
+          if ((gh api "repos/$repo/git/matching-refs/tags/$tag" --jq 'length') -ne '0') { throw 'Tag already exists' }
+          $previous = (gh api "repos/$repo/releases/latest" --jq '.tag_name')
+          if ([version]$tag.Substring(5) -le [version]$previous.Substring(5)) { throw 'Version must increase' }
+          $assets = Join-Path $env:RUNNER_TEMP 'assets'
+          $files = @(Get-ChildItem -LiteralPath $assets -File | ForEach-Object { $_.FullName })
+          if ($files.Count -ne 4) { throw 'Expected four tested assets' }
+          git -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' tag -a $tag $commit -m $tag
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "refs/tags/$tag"
+          gh release create $tag @files --verify-tag --draft --title "教育知识库 MCP $tag" --notes-file docs/RELEASE_NOTES.md
+          $draft = Join-Path $env:RUNNER_TEMP 'readback'
+          gh release download $tag --dir $draft
+          foreach ($file in $files) {
+            $copy = Join-Path $draft ([IO.Path]::GetFileName($file))
+            if ((Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $file).Hash) { throw 'Draft file mismatch' }
+          }
+          if ((gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha') -cne $commit) { throw 'Main changed before publication' }
+          gh release edit $tag --draft=false --latest

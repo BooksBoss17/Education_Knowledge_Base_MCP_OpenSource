@@ -18,7 +18,7 @@
 
 [给 Agent 的连接步骤](docs/FIRST_CONNECTION.md) · [最新稳定包](https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource/releases/latest)
 
-MCP 适配器与源码包为 **0.21.3**，BeMarkdown 核心为 **0.4.6+localapi.8.review.5**。
+MCP 适配器与源码包为 **0.21.3**，BeMarkdown 核心为 **0.4.6+localapi.8.review.6**。
 
 ## 安装时会下载什么
 
@@ -179,3 +179,7 @@ Windows 视频工具支持本机扫码登录，见 [视频工具说明](TOOLS/bi
 Word 使用独立排版进程生成固定版式，PDF 按原页显示，课件沿用可页 HTML，教学视频按本地时间定位。资料入库后随发布自动登记预览，预览失败不需要重新转录。知识清单、题库与原卷可共享同一份阅读副本。高级操作和限制见 BeHTML 使用说明。
 
 [BeHTML 使用说明](TOOLS/behtml/README.md)
+
+## 发行与复建
+
+[本版更新](docs/RELEASE_NOTES.md) · [从公开源码构建、安装验收和发布](docs/BUILD.md)。BeMarkdown 核心从 SOURCE 目录自动组装，提交的 wheel 供直接安装。正式发布只使用通过隔离安装和功能测试的原件。

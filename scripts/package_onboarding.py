@@ -18,34 +18,56 @@ PACKAGES = {
 }
 
 
-def build(out, cache=None):
-    verify(ROOT)
-    names = json.loads((ROOT/"RELEASE_MANIFEST.json").read_bytes())["files"]
-    out.mkdir(exist_ok=True,parents=True)
+def build(out, cache=None, *, strict_git=False):
+    _, member, binary = verify(ROOT, strict_git=strict_git, building=True)
+    release = json.loads((ROOT / "RELEASE_MANIFEST.json").read_bytes())
+    inventory = release["files"]
+    wheel = Path(member).name
+    out = Path(out).resolve()
+    if out.is_relative_to(ROOT / "SOURCE") or out.is_relative_to(ROOT / "TOOLS"):
+        raise ValueError("Choose an output directory outside SOURCE and TOOLS")
+    out.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
-        target=Path(scratch)/NAME
-        with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED) as archive:
-            def add(name,data):
-                entry=zipfile.ZipInfo(name,(2020,1,1,0,0,0))
-                archive.writestr(entry,data,compress_type=zipfile.ZIP_DEFLATED)
-            for name in sorted([*names,"RELEASE_MANIFEST.json"]):
-                add(name,(ROOT/name).read_bytes())
-            for name,(url,expected) in PACKAGES.items():
+        folder = Path(scratch)
+        target = folder / NAME
+        with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            def add(name, data):
+                entry = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+            for name in sorted([*inventory, "RELEASE_MANIFEST.json"]):
+                data = binary if name == member else (ROOT / name).read_bytes()
+                if name in inventory and hashlib.sha256(data).hexdigest() != inventory[name]:
+                    raise ValueError("Release input changed during build: " + name)
+                add(name, data)
+            for name, (url, expected) in PACKAGES.items():
                 if cache:
-                    data=(cache/name).read_bytes()
+                    data = (cache / name).read_bytes()
                 else:
-                    with urllib.request.urlopen(url,timeout=120) as response:data=response.read()
-                if hashlib.sha256(data).hexdigest()!=expected:raise ValueError("Package checksum mismatch: "+name)
-                add("packages/"+name,data)
-        digest=hashlib.sha256(target.read_bytes()).hexdigest()
-        os.replace(target,out/NAME)
-        (out/(NAME+".sha256")).write_text(digest+"  "+NAME+"\n",encoding="ascii")
+                    with urllib.request.urlopen(url, timeout=120) as response:
+                        data = response.read()
+                if hashlib.sha256(data).hexdigest() != expected:
+                    raise ValueError("Package checksum mismatch: " + name)
+                add("packages/" + name, data)
+        with zipfile.ZipFile(target) as archive:
+            if archive.testzip() is not None or archive.read(member) != binary:
+                raise ValueError("Connection bundle verification failed")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        (folder / wheel).write_bytes(binary)
+        (folder / (NAME + ".sha256")).write_bytes(f"{digest}  {NAME}\n".encode("ascii"))
+        assets = [wheel, NAME, NAME + ".sha256"]
+        sums = "".join(hashlib.sha256((folder / n).read_bytes()).hexdigest() + "  " + n + "\n" for n in assets)
+        (folder / "SHA256SUMS.txt").write_bytes(sums.encode("ascii"))
+        for name in [*assets, "SHA256SUMS.txt"]:
+            os.replace(folder / name, out / name)
     return digest
 
 
-if __name__=="__main__":
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--package-cache",type=Path)
-    args=p.parse_args()
-    print(build(args.output,args.package_cache))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--package-cache", type=Path)
+    parser.add_argument("--strict-git", action="store_true", help="Check the full Git release inventory")
+    args = parser.parse_args()
+    print(build(args.output, args.package_cache, strict_git=args.strict_git))
