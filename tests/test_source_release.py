@@ -118,3 +118,21 @@ def test_installed_worker_loads_job_and_recovery(monkeypatch, tmp_path):
         result = session.close()
     assert result["model_unloaded"] and result["worker_exit_code"] == 0
     assert json.loads((session.journal / "CLOSED.json").read_bytes()) == result
+
+
+def test_canonical_extraction_root_and_escaping_members(tmp_path):
+    from check_release import check_extract_paths
+
+    dest = tmp_path / "long-extraction-directory"
+    dest.mkdir()
+    alias = dest / ".." / dest.name
+    assert check_extract_paths(alias, ["folder/data.txt"]) == dest.resolve()
+    for name in ("../sibling", "nested/../../outside", "/absolute", "C:/file", r"..\outside", "file:stream"):
+        with pytest.raises(ValueError, match="Unsafe ZIP member"):
+            check_extract_paths(alias, [name])
+    if os.name == "nt":
+        import ctypes
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(dest), buffer, len(buffer))
+        if 0 < size < len(buffer):
+            assert check_extract_paths(Path(buffer.value), ["valid.txt"]) == dest.resolve()

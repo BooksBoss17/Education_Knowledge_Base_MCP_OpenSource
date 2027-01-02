@@ -42,6 +42,16 @@ def check_assets(folder):
     return {**info, "zip_members": len(members), "zip_sha256": hashes[NAME]}
 
 
+def check_extract_paths(root, members):
+    # Windows may expose TEMP through an 8.3 alias. Compare canonical paths on both sides.
+    base = root.resolve(strict=True)
+    for name in members:
+        if (not name or "\\" in name or any(p in ("", ".", "..") or ":" in p for p in name.split("/"))
+                or not (base / name).resolve().is_relative_to(base)):
+            raise ValueError("Unsafe ZIP member: " + name)
+    return base
+
+
 def install_test(folder, dependency_runtime=None):
     if sys.version_info[:2] != (3, 11) or os.name != "nt":
         raise RuntimeError("Run the installation check on Windows with CPython 3.11")
@@ -49,8 +59,7 @@ def install_test(folder, dependency_runtime=None):
         root = Path(scratch) / "app"
         root.mkdir()
         with zipfile.ZipFile(folder / NAME) as package:
-            if any(not (root/n).resolve().is_relative_to(root) for n in package.namelist()):
-                raise ValueError("Unsafe ZIP member")
+            root = check_extract_paths(root, package.namelist())
             package.extractall(root)
         env = dict(os.environ, EKB_RUN_MANAGER_HOME=str(root.parent/"jobs"), PYTHONDONTWRITEBYTECODE="1",
                    EDUKB_TEST_BUNDLE=str(folder/NAME), BEMARKDOWN_GATEWAY_TOKEN="ci-fixture-token-not-a-secret",
@@ -62,6 +71,7 @@ def install_test(folder, dependency_runtime=None):
             dest = root.parent/key[:2]
             dest.mkdir(exist_ok=True)
             env[key] = str(dest)
+        env["TMP"] = env["TEMP"] = str(root.parent)
         def run(*cmd):
             subprocess.run(cmd, env=env, cwd=root, check=True, timeout=900)
         reuse = ["--dependency-runtime", str(dependency_runtime.resolve())] if dependency_runtime else []

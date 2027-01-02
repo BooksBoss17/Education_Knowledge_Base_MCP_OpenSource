@@ -34,7 +34,10 @@ jobs:
       - name: Build all release assets
         run: python -B scripts/package_onboarding.py --strict-git --output "$env:RUNNER_TEMP/assets"
       - name: Verify, install and test the exact connection ZIP
-        run: python -B scripts/check_release.py --assets "$env:RUNNER_TEMP/assets" --install-test
+        run: |
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          python -B scripts/check_release.py --assets "$env:RUNNER_TEMP/assets" --install-test
       - uses: actions/upload-artifact@v4
         with:
           name: education-mcp-tested
