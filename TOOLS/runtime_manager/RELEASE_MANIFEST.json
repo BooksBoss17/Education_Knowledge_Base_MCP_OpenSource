@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.21.3",
+  "release_id": "mcp-v0.21.4",
   "bemarkdown_wheel_sha256": "9b19f42944a0add49c6029579ffeb82d641bbd2c75cacd21e2d4859cf59139bc",
   "files": {
     "README.md": "96ee26c65500eecc59b5d8640d6a8ca1ffa1da0f484b3fc7b72ec852cb4b29aa",

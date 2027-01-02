@@ -49,14 +49,27 @@ def status(service, job_id):
     observed = bootstrap(service)['existing_client'](service.mcp_root).status(job_id)
     if Path(observed['workspace']).resolve() != service.workspace:
         raise ValueError('Managed job belongs to a different workspace')
-    state = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else dict(
-        job_id=job_id, source=observed['payload']['source'],
-        source_sha256=observed['payload']['source_sha256'], runtime_management='PERSISTENT_MANAGER')
-    if 'derivation' in observed['payload']:
-        state['derivation'] = observed['payload']['derivation']
+    if observed.get('program_id') != 'education-convert' or observed.get('job_id') != job_id:
+        raise ValueError('Expected a BeMarkdown conversion job. Check the ID with runtime_jobs.')
+    payload = observed['payload']
     actual = observed['state']
-    if actual not in {'SUCCEEDED'} or state.get('status') != 'SUCCEEDED':
-        state['status'] = actual
+    if path.is_file():
+        state = json.loads(path.read_text(encoding='utf-8'))
+        if (not isinstance(state, dict) or state.get('job_id') != job_id
+                or state.get('source_sha256') != payload['source_sha256']):
+            raise ValueError('Conversion receipt does not match this job and source')
+    else:
+        state = dict(job_id=job_id, source=payload['source'], source_sha256=payload['source_sha256'],
+                     runtime_management='PERSISTENT_MANAGER')
+    if actual == 'SUCCEEDED':
+        conversion = state.get('conversion')
+        if (state.get('status') != 'SUCCEEDED' or not isinstance(conversion, dict)
+                or not conversion.get('package_path') or conversion.get('success') is False
+                or conversion.get('source_sha256', payload['source_sha256']) != payload['source_sha256']):
+            raise ValueError('Missing or incomplete conversion receipt. Check the job before reading.')
+    if 'derivation' in payload:
+        state['derivation'] = payload['derivation']
+    state['status'] = actual
     state['runtime_manager'] = observed
     progress_path = Path(observed['job_folder']) / 'model_api_progress.json' if observed.get('job_folder') else None
     if progress_path and progress_path.is_file():

@@ -102,20 +102,51 @@ def lookup(db,jid):
     require(row,"UNKNOWN_JOB","当前工作区没有此任务。")
     return row
 
+def recover_receipt(dest, jid):
+    """Only recover a finished handoff whose manifest and artifacts agree."""
+    try:
+        receipt = json.loads(safe(dest, "source.json").read_text("utf8"))
+        video = safe(dest, "video.mp4")
+        if (not isinstance(receipt, dict) or receipt.get("job_id") != jid
+                or type(receipt.get("size")) is not int or receipt["size"] <= 0
+                or not video.is_file() or video.stat().st_size != receipt["size"]
+                or not isinstance(receipt.get("sha256"), str) or digest(video) != receipt["sha256"]):
+            return None
+        extras = receipt.get("attachments", [])
+        if not isinstance(extras, list):
+            return None
+        for item in extras:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                return None
+            path = safe(dest, item["name"])
+            if not path.is_file() or digest(path) != item.get("sha256"):
+                return None
+        return receipt
+    except (OSError, ValueError, RecursionError, Failure):
+        return None
+
+
 def reconcile(ws,db,row):
-    if row["state"] in ACTIVE:
+    # A repaired handoff may be recovered without launching another download.
+    if row["state"] in ACTIVE or (row["state"] == "INTERRUPTED" and row["error"] == "RECEIPT_INVALID"):
         owner=json.loads(row["owner"] or "{}")
         observed=process_identity(owner["pid"]) if owner else None
         if observed and observed.get("identity_status")=="UNVERIFIABLE":
             return row
         if observed!=owner or not owner:
             dest=folder(ws,row["id"])
-            if (dest/"source.json").is_file() and (dest/"video.mp4").is_file():
-                receipt=json.loads((dest/"source.json").read_text("utf8"))
-                if receipt["job_id"]==row["id"] and digest(dest/"video.mp4")==receipt["sha256"]:
-                    db.execute("UPDATE jobs SET state='SUCCEEDED',phase='done',result=?,owner=NULL WHERE id=?",(encoded(receipt),row["id"]))
+            error = "WORKER_EXITED"
+            if dest.exists():
+                receipt = recover_receipt(dest, row["id"])
+                if receipt is not None:
+                    db.execute("UPDATE jobs SET state='SUCCEEDED',phase='done',result=?,owner=NULL,error=NULL WHERE id=?",
+                               (encoded(receipt), row["id"]))
                     return lookup(db,row["id"])
-            db.execute("UPDATE jobs SET state='INTERRUPTED',phase='stopped',owner=NULL,error='WORKER_EXITED' WHERE id=?",(row["id"],))
+                error = "RECEIPT_INVALID"
+            if row["state"] == "INTERRUPTED" and row["error"] == error:
+                return row
+            db.execute("UPDATE jobs SET state='INTERRUPTED',phase='stopped',owner=NULL,error=? WHERE id=?",
+                       (error, row["id"]))
             return lookup(db,row["id"])
     if row["state"]=="SUCCEEDED":
         data=json.loads(row["result"]);dest=folder(ws,row["id"])
@@ -188,6 +219,7 @@ def command(ws,action,task=None,**args):
                 db.execute("UPDATE jobs SET stop=1 WHERE id=?",(jid,))
             elif action=="retry":
                 require(row["state"] in {"FAILED","CANCELLED","INTERRUPTED"},"NOT_RETRYABLE","该任务目前无需重试。")
+                require(row["error"] != "RECEIPT_INVALID", "RECEIPT_INVALID", "下载回执或文件不完整，请先核对成品。")
                 require(row["error"]!="ARTIFACT_CHANGED" or not folder(ws,jid).exists(),"ARTIFACT_CHANGED","已交付文件发生变化，请先核对成品。")
                 db.execute("UPDATE jobs SET state='STARTING',phase='starting',error=NULL,stop=0,bytes=0,attempt=attempt+1 WHERE id=?",(jid,))
                 launch(ws,db,jid,task)

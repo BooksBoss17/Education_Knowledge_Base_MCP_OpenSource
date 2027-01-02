@@ -1,6 +1,6 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.21.3",
+  "release_id": "mcp-v0.21.4",
   "bemarkdown_wheel_sha256": "9b19f42944a0add49c6029579ffeb82d641bbd2c75cacd21e2d4859cf59139bc",
   "files": {
     "KNOWLEDGE_SEARCH.md": "42851ed9896ffb04c1915476036aa9be25082922e9ced9f8751a5cfc923afb37",
@@ -18,7 +18,7 @@
     "install.py": "9d98cde268bd50cd90f9d4b0d3909c715cb1c059d96bd8716789d1cb303256b3",
     "knowledge_retrieval.py": "ca2fd23083fc222d47867d3851882a069a11e958e09cc5e0fa476ebc8981cd21",
     "launch.py": "03a7482a5d77adba9607b59736592773b1867eeb6664a81655a580dda1a13852",
-    "managed_bridge.py": "20311802b2a5b906089918ea23f04958bb607d7eadaa9f07841bf358bf076425",
+    "managed_bridge.py": "ebd6dc1df2bea6d1fa7fb30c191884ca18ea713222b272f7a62d1b34289740f9",
     "managed_worker.py": "52ec59060c44d5a0ddc2a5be1719d26fde17b8ce1e61b49b3a3b240326cff898",
     "next_handoff.py": "d6cd8f88fdfe8802805d469c44de4ea278bb904300a222cd3730d53d97c4e17b",
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
@@ -28,8 +28,8 @@
     "retrieval_vectors.py": "a4516570ec861e1fc66d0ef29d7f09767e95a1e358134b89905af09cc9beefff",
     "retrieval_worker.py": "4cb99a23bbae84e9a74a14ccbcd9bce6d5cfc30a97af0ef313c37c3d691fb961",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
-    "server.py": "28931e6330db122f2e763a5f5b5e013146fab02f46a7181dcb78532dfe098d50",
-    "source_image_worker.py": "f3a0198bfde08210a9a055c543d9b9d9f9f70fb2350a5bb772e9f3b84397f290",
+    "server.py": "b654191dd0e752d645455ec1d1dd7d0c23eb41ddea314bf014cf844f8ea39708",
+    "source_image_worker.py": "babfce12c43fc2561a228e5adbbecf82a43e7cbf367d6d293ce82777382ce750",
     "stdio_transport.py": "28d7ccb1600ea74a0505f6423e46db8a82807b92e08a48182ee11a8e0157ed26",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
     "textbook_import.py": "abba8dd7e43e41765654e92439e2879e4a85c8bf38cddcee16b4d043946abb69",
@@ -59,11 +59,11 @@
     "SKILLS/textbook-import/SKILL.md": "3eed57254adf3d43109de9fd5b3e94d6473feb5b5e55de0ee85483e535885292",
     "SKILLS/textbook-import/references/FORMAT.md": "b60e70b1252cdb10e955d34b1e248ade640609e5b8e5b7a82fa784a9c9f136f0"
   },
-  "bundle_version": "0.21.3",
+  "bundle_version": "0.21.4",
   "tool_manifests": {
     "TOOLS/behtml/RELEASE_MANIFEST.json": "cf0fa8ecee42ca7cf38f517263e3872ea9a7f284b5990511c48027b67135f422",
-    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "874a9fb5ccbdb506252c961891d1459905d94d66f2e88fabc66461fcbc6f00f4",
+    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "b5c80ecbaa7d4ca1a7b7e7f1d4462cdbe24256df4bfb5133826d32ce5ce96592",
     "TOOLS/slide_studio/RELEASE_MANIFEST.json": "f59fbad70af52b3dc87b513b115891e8fba0fa3cd60159fc97be42473a5f6597"
   },
-  "version": "0.21.3"
+  "version": "0.21.4"
 }

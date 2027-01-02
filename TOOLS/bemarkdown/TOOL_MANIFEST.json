@@ -1,7 +1,7 @@
 {
   "name": "bemarkdown",
   "version": "0.4.6+localapi.8.review.6",
-  "release_id": "mcp-v0.21.3",
+  "release_id": "mcp-v0.21.4",
   "runtime_route": "LOCAL_MODEL_API_V1",
   "wheel": {
     "path": "dist/bemarkdown-0.4.6+localapi.8.review.6-py3-none-any.whl",

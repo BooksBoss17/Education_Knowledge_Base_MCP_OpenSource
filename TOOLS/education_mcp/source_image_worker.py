@@ -32,7 +32,8 @@ def memory_requirement(source, options):
     elif source.suffix.lower() == ".docx":
         with ZipFile(source) as archive:
             name = options.get("image_name") or ""
-            if not name.startswith("word/media/"):
+            if (not isinstance(name, str) or not name.startswith("word/media/")
+                    or name.endswith("/") or name not in archive.namelist()):
                 raise ValueError("Expected embedded Word image")
             extra_bytes = archive.getinfo(name).file_size
             with archive.open(name) as member, Image.open(member) as image:
@@ -51,12 +52,14 @@ def read_in_queue(service, arguments):
     source = Path(state["source"]).resolve(strict=True)
     if not any(source.is_relative_to(root) for root in service.allowed):
         raise ValueError("Original input is outside configured input roots")
+    service.validate_source_location(source, options["kind"], options.get("page", 1), options.get("image_name"))
+    requirement = memory_requirement(source, options)
     bridge = runpy.run_path(str(Path(__file__).with_name("managed_bridge.py")))
     manager = bridge["bootstrap"](service)["existing_client"](service.mcp_root)
     job = manager.submit("education-source-image", service.workspace,
         {"source": str(source), "source_sha256": state["source_sha256"],
          "source_job": source_job, "view": options},
-        requirement=memory_requirement(source, options), task_run_id=service._task_run.get())
+        requirement=requirement, task_run_id=service._task_run.get())
     while job["state"] in {"QUEUED", "WAITING_RESOURCES", "STARTING", "RUNNING", "CANCEL_REQUESTED"}:
         if service.closing.wait(0.25):
             raise RuntimeError("Review connection closed; managed job " + job["job_id"])
