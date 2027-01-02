@@ -18,7 +18,7 @@
 
 [给 Agent 的连接步骤](docs/FIRST_CONNECTION.md) · [最新稳定包](https://github.com/BooksBoss17/Education_Knowledge_Base_MCP_OpenSource/releases/latest)
 
-MCP 适配器与源码包为 **0.21.2**，BeMarkdown 核心为 **0.4.6+localapi.8.review.4**。
+MCP 适配器与源码包为 **0.21.3**，BeMarkdown 核心为 **0.4.6+localapi.8.review.5**。
 
 ## 安装时会下载什么
 
@@ -170,7 +170,7 @@ Windows 视频工具支持本机扫码登录，见 [视频工具说明](TOOLS/bi
 
 ## 原件目录、题库和本机阅读
 
-0.21.2 延续 0.21.0 的 42 个完整模式工具。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
+0.21.3 延续 0.21.0 的 42 个完整模式工具。基础连接包仍支持空间查看和演示。需要原件阅读、题卡或学科标签时，请按[完整模式安装步骤](docs/FIRST_CONNECTION.md)安装完整运行环境。已有工作区请保留原件、隐藏目录与数据库，升级前先退出客户端并备份。不要把新版覆盖在旧程序目录上。
 
 新增工具为 `knowledge_catalog`、`knowledge_questions`、`knowledge_taxonomy`、`behtml_convert`、`behtml_status`、`behtml_open` 和 `behtml_export`。Word 排版需要另装 LibreOffice。完整的导入、检索和预览是不同步骤，保留导入回执可避免重复工作。
 

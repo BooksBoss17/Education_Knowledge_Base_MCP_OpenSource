@@ -4,8 +4,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import io
-import json
-import shutil
 import tempfile
 import time
 import warnings
@@ -89,39 +87,8 @@ def prepared_raster_pdf(source: Path, *, expected_source_sha256: str):
 
 def convert_raster_image(source: Path, output_dir: Path, *, pdf_runtime,
                          expected_source_sha256: str, debug: bool = False):
-    """Reuse OCR/math/table/layout without pretending the input was a PDF."""
-    import fitz
-    from .production import build_document_id
-    started = time.perf_counter()
-
-    with prepared_raster_pdf(source, expected_source_sha256=expected_source_sha256) as (derived, render):
-        result = pdf_runtime.convert(derived, output_dir,
-                                     document_id=build_document_id(derived), debug=debug)
-        if debug:
-            retained = output_dir / 'debug/source-pagination.pdf'
-            retained.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(derived, retained)
-            render['debug_pagination_ref'] = 'debug/source-pagination.pdf'
-        report = result.report
-        review_path=output_dir/'review_plan.json'
-        if review_path.is_file():
-            from .selective_review import bind_original_image, reuse_review_plan
-            review_plan=bind_original_image(json.loads(review_path.read_text(encoding='utf-8')),source,render)
-            ledger=getattr(pdf_runtime,'review_ledger',None)
-            if ledger is not None:
-                review_plan=reuse_review_plan(review_plan,ledger,root=output_dir)
-            review_path.write_text(json.dumps(review_plan,ensure_ascii=False,sort_keys=True,indent=2)+'\n',encoding='utf-8')
-            report['selective_review']={'schema':review_plan['schema'],'path':'review_plan.json',
-                                        'sha256':hashlib.sha256(review_path.read_bytes()).hexdigest(),
-                                        'summary':review_plan['summary']}
-        intermediate = dict(report['source'])
-        report['source'] = {'type': 'IMAGE', 'path': str(source), 'file_name': source.name,
-                            'size_bytes': source.stat().st_size, 'sha256': expected_source_sha256}
-        report['input_transform'] = {'route': 'RASTER_IMAGE_PDF', 'renderer': render,
-                                     'intermediate_source': intermediate,
-                                     'coordinate_space': 'EXIF_NORMALIZED_IMAGE_PDF_POINTS',
-                                     'recognition_policy': 'EXISTING_PDF_LAYOUT_TEXT_FORMULA_TABLE_ROUTES'}
-        report.setdefault('timing', {})['total_seconds'] = time.perf_counter() - started
-        (output_dir / 'conversion_report.json').write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        return result
+    """The retired PDF-runtime interface cannot provide current image review semantics."""
+    raise NotImplementedError(
+        "LEGACY_RASTER_CONVERSION_UNSUPPORTED: use bemarkdown.convert_document("
+        "source, output_root, api_config=...) for a single image."
+    )

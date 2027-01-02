@@ -1,11 +1,11 @@
 {
   "name": "bemarkdown",
-  "version": "0.4.6+localapi.8.review.4",
-  "release_id": "mcp-v0.15.1",
+  "version": "0.4.6+localapi.8.review.5",
+  "release_id": "mcp-v0.21.3",
   "runtime_route": "LOCAL_MODEL_API_V1",
   "wheel": {
-    "path": "dist/bemarkdown-0.4.6+localapi.8.review.4-py3-none-any.whl",
-    "sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
+    "path": "dist/bemarkdown-0.4.6+localapi.8.review.5-py3-none-any.whl",
+    "sha256": "5feecacf4703aa8212bc8233b752e5e337fce7d000c3a98e47345f34ca62d08e",
     "python_modules": 46
   },
   "distribution": "PUBLIC_API_FIRST"

@@ -226,6 +226,12 @@ def convert_docx(
     mtef_cache_dir: str | Path | None = None,
     resource_limits: DocxResourceLimits | None = None,
 ) -> ConversionResult:
+    """Use native Word parsing, with an explicit adapter for automatic formula OCR."""
+    if formula_ocr == "auto" and formula_ocr_adapter is None:
+        raise ValueError(
+            "FORMULA_OCR_ADAPTER_REQUIRED: pass formula_ocr_adapter or use "
+            "bemarkdown.convert_document(source, output_root, api_config=...)."
+        )
     started = time.perf_counter()
     source_path = Path(source)
     output_dir = Path(output)
@@ -267,10 +273,6 @@ def convert_docx(
     prune_docx(document, output_dir, report)
 
     if formula_ocr == "auto":
-        if formula_ocr_adapter is None:
-            from .formula_ocr import FormulaOcrAdapter
-
-            formula_ocr_adapter = FormulaOcrAdapter()
         formula_ocr_adapter.process(document, output_dir, report)
 
     if figure_text_adapter is not None:

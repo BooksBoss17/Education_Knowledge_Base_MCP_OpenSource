@@ -1,7 +1,7 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.21.2",
-  "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
+  "release_id": "mcp-v0.21.3",
+  "bemarkdown_wheel_sha256": "5feecacf4703aa8212bc8233b752e5e337fce7d000c3a98e47345f34ca62d08e",
   "files": {
     "bootstrap.py": "f45327a0b6c498c5c7ca3f14b09ce884a3c9f60f488450c73bcf753d606e4e9d",
     "external_resource_policy.py": "9ab0f8e1f87f078701b90a1ea6c32decf4308324f6ba7904b0f8a8d9f41a9b9b",

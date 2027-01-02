@@ -1,7 +1,7 @@
 {
   "schema": "public-api-adapter-release-v1",
-  "release_id": "mcp-v0.21.2",
-  "bemarkdown_wheel_sha256": "a5c289019e96be598f0e59e5c94eab75cbd62db75157fcd5eeadb7f9603c70ac",
+  "release_id": "mcp-v0.21.3",
+  "bemarkdown_wheel_sha256": "5feecacf4703aa8212bc8233b752e5e337fce7d000c3a98e47345f34ca62d08e",
   "files": {
     "atomic_files.py": "b25301470331a273020c5899c4e2f135c179e6b1213becdbcb792c646f916b7d",
     "checklist_import.py": "abf45949e2d3c666e26faa5063e099e500ff5cddd260fc4e71e36b9c0d382536",
@@ -17,7 +17,7 @@
     "process_gpu.py": "1ed8738e8ba264cdabc8a81604222a3dbe37766dc92d9af78b15c44c405e7b3f",
     "README.md": "69c691a33e80a483bb8fb6d9da5c877b9684d07a31462d2e73e4b28ea37838f5",
     "runtime_monitor.py": "34016c7e9e160b0ec072d7863626ef79e85dbf79935a764d66fe54eeaadefea7",
-    "server.py": "6dfee5b744b0dfa666484671c5613153a3a336f76c219166a129f7eef3aa8b18",
+    "server.py": "28931e6330db122f2e763a5f5b5e013146fab02f46a7181dcb78532dfe098d50",
     "textbook_format.py": "b1ec694cae78292e98178ebba7618c216b6daffb46da7494587e57cd96890f0d",
     "TEXTBOOK_IMPORT.md": "5efc38f308c42032f48ff3da9dfbe4e2a44aa9b555c38bdf7a9f0ac750934293",
     "textbook_import.py": "abba8dd7e43e41765654e92439e2879e4a85c8bf38cddcee16b4d043946abb69",
@@ -59,11 +59,11 @@
     "SKILLS/instructional-video-import/scripts/video_import.py": "c9babb664e34d22b06649cdfa6ed5a67dfb3f6a03540691ebecad615dc22ad6f",
     "SKILLS/keye-physics-demonstrations/SKILL.md": "189caadb4b87775d29ff8035fb6bc204e02bf3a9c9f1b50169780a899536d9cd"
   },
-  "bundle_version": "0.21.2",
+  "bundle_version": "0.21.3",
   "tool_manifests": {
     "TOOLS/slide_studio/RELEASE_MANIFEST.json": "f59fbad70af52b3dc87b513b115891e8fba0fa3cd60159fc97be42473a5f6597",
-    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "451b6d57ea530f189e7d042dc127d160a0f6ca63e5374bd23f231f819ca56bb6",
+    "TOOLS/runtime_manager/RELEASE_MANIFEST.json": "b908638784b0191c34a3d89ff8e1d4bc1c59462719157d8fb42913bf8814e3b3",
     "TOOLS/behtml/RELEASE_MANIFEST.json": "cf0fa8ecee42ca7cf38f517263e3872ea9a7f284b5990511c48027b67135f422"
   },
-  "version": "0.21.2"
+  "version": "0.21.3"
 }
